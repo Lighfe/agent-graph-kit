@@ -11,7 +11,7 @@ Every 30 s it reads GitHub with `gh` (read only: `issue list`, `issue view`, `ap
 `<state dir>/monitor-projects.json`, and the usage-limit files `usage-limits-claude.jsonl` and
 `usage-limits-codex.jsonl` in the same folder. Every 10 s it reads the Claude Code events of the last minutes
 from Loki (read only, default `http://127.0.0.1:<AGK_LOKI_PORT, default 3100>`) and counts the active seconds
-per project and role (see "active seconds" below). It serves the result at
+per project, launch and role (see "active seconds" below). It serves the result at
 `http://<host, default 127.0.0.1>:<AGK_FACTS_PORT, default 9464>/metrics`.
 The host must be a private or loopback IP address; `0.0.0.0`, `::`, an empty host and a public address are refused. `board.py up` starts it and `board.py down` stops it.
 An error in a read never stops the server: the previous metrics stay and the error goes to stderr (the log).
@@ -144,9 +144,9 @@ def stage_issues(cwd):
 
 
 def sub_issues(cwd, stage):
-    """The sub-issues of a stage in the list order of GitHub: [{"number", "title", "state"}]."""
+    """The sub-issues of a stage in the list order of GitHub: [{"number", "title", "state", "closed_at"}]."""
     rows = gh_json_stream(["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{stage}/sub_issues",
-                           "--jq", ".[] | {number, title, state}"], cwd)
+                           "--jq", ".[] | {number, title, state, closed_at}"], cwd)
     return [r for r in rows if isinstance(r, dict) and _num(r.get("number")) is not None]
 
 
@@ -203,23 +203,28 @@ class Marker(dict):
     launch_open = False
 
 
-def pick_marker(stages):
-    """The marker of one project. `stages` is a list of {"number", "receipts_stage", "subs"} where `subs`
-    holds {"number", "state", "receipts"}. Receipts: planner on the stage issue, the others on the
+def pick_marker(stages, at=None):
+    """The marker of one project now, or at the time `at` (text as `createdAt`). `stages` is a list of
+    {"number", "receipts_stage", "subs"} where `subs` holds {"number", "state", "closed_at", "receipts"}. Receipts: planner on the stage issue, the others on the
     sub-issues. The newest receipt by `createdAt` wins; its issue closed and no newer receipt, or no
     receipt at all, gives the stage-level orchestrator marker. None when the project has no open stage.
     The result is a Marker: its `launch_open` is the `open` of the receipt it came from."""
     if not stages:
         return None
     best = None  # (createdAt, stage number, issue number or None, receipt, issue closed)
+
+    def newer(r):
+        return (at is None or r["createdAt"] <= at) and (best is None or r["createdAt"] > best[0])
+
     for st in stages:
         for r in st["receipts_stage"]:
-            if r["role"] == "planner" and (best is None or r["createdAt"] > best[0]):
+            if r["role"] == "planner" and newer(r):
                 best = (r["createdAt"], st["number"], None, r, False)
         for sub in st["subs"]:
+            closed = sub["state"] == "closed" and (at is None or (sub.get("closed_at") or "") <= at)
             for r in sub["receipts"]:
-                if r["role"] != "planner" and (best is None or r["createdAt"] > best[0]):
-                    best = (r["createdAt"], st["number"], sub["number"], r, sub["state"] == "closed")
+                if r["role"] != "planner" and newer(r):
+                    best = (r["createdAt"], st["number"], sub["number"], r, closed)
     if best is None:
         return Marker({"stage": str(stages[0]["number"]), "issue": "", "role": "orchestrator", "launch": ""})
     _, stage, issue, r, closed = best
@@ -232,7 +237,7 @@ def pick_marker(stages):
 
 
 def read_project(entry):
-    """Facts of one project: {"issues": [labels], "marker": labels or None}."""
+    """Facts of one project: {"issues": [labels], "marker": labels or None, "stages": what `pick_marker` reads}."""
     project, cwd = entry["project"], entry["repo"]
     stages = []
     issues = []
@@ -243,6 +248,7 @@ def read_project(entry):
             issues.append({"agk_project": project, "stage": str(st["number"]), "issue": str(sub["number"]),
                            "title": title, "order": str(order)})
             subs.append({"number": sub["number"], "state": str(sub.get("state", "")).lower(),
+                         "closed_at": sub.get("closed_at"),
                          "receipts": receipts(comments_of(cwd, sub["number"]))})
         stages.append({"number": st["number"], "receipts_stage": receipts(comments_of(cwd, st["number"])),
                        "subs": subs})
@@ -251,7 +257,7 @@ def read_project(entry):
         launch_open = marker.launch_open
         marker = Marker({"agk_project": project, **marker})
         marker.launch_open = launch_open
-    return {"issues": issues, "marker": marker}
+    return {"issues": issues, "marker": marker, "stages": stages}
 
 
 # --- usage limits -----------------------------------------------------------------------------
@@ -294,13 +300,15 @@ def read_usage_limits(directory):
 #
 # Each event `claude_code.api_request` and `claude_code.tool_result` in Loki has the duration of the call, and
 # its time is the end of the call: a period of work. The active time is the union of the periods. Prometheus
-# rules cannot read Loki, and a sum in Loki is no union, so it is computed here. All times are nanoseconds.
+# rules cannot read Loki, and a sum in Loki is no union, so it is computed here. The launch of a call comes from
+# the times of the launch receipts, not from the minute in which it is counted: a launch can follow another one
+# within seconds. All times are nanoseconds.
 
 SECOND = 10**9
 ACTIVE_INTERVAL = 10.0
 SEED = 24 * 3600 * SECOND  # how far back the first read goes, to know what an earlier process counted
 READ_OVERLAP = 600 * SECOND  # each read goes back this far before the last one, for events that come late
-ROLE_WAIT = 120 * SECOND  # how long the seconds of a subagent with no known name wait for the name
+WAIT = 120 * SECOND  # how long seconds wait for the name of their subagent and for the launch receipts
 PAGE = 5000  # the default max_entries_limit_per_query of Loki
 # `keep` leaves out all other fields: no account data, session id, command text or file path is read.
 EVENTS = ('{agk_project=~".+"} |~ "^claude_code[.](api_request|tool_result)$"'
@@ -328,12 +336,20 @@ def cover(periods, begin, end):
     return new
 
 
+def github_time(ns):
+    """A time in the form of `createdAt` and `closed_at` of GitHub (full seconds), to compare with them."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ns // SECOND))
+
+
 class ActiveTime:
-    """The active seconds per project and role since `start`, the start of this process.
+    """The active seconds per project, launch and role since `start`, the start of this process.
 
     A stretch of time counts once per project: it goes to the role that was counted first, and among the
     events of one `add` to a subagent before the orchestrator. So an event that is read again adds nothing.
-    A subagent with no known name takes its stretch at once; only its role waits for the name.
+    A stretch is taken at once, but its seconds wait (at most WAIT) for the name of the subagent and for a read
+    of GitHub that began after the call: the launch receipt is written before the first call of the launch.
+    The launch is the marker (see `pick_marker`) at the begin of the call of a subagent, which never works in
+    two launches at once, and at the end of a call of the orchestrator, whose call can start the launch.
     An event that ended before `start` only covers its time: an earlier process may have counted it."""
 
     def __init__(self, start):
@@ -341,8 +357,9 @@ class ActiveTime:
         self.floor = start - SEED  # nothing before it is read or counted
         self.covered = {}  # project: periods
         self.roles = {}  # (project, agent_id): role
-        self.counted = {}  # (project, role): nanoseconds
-        self.waiting = []  # (time, project, agent_id, nanoseconds): stretches of subagents with no known name
+        self.counted = {}  # (project, stage, issue, role, launch): nanoseconds
+        self.waiting = []  # (end, time that gives the launch, project, agent_id, nanoseconds)
+        self.github = (0, {})  # the begin of the last read of GitHub that worked, and {project: stages}
 
     def add(self, events, now):
         """Count `events`, a list of (time, fields)."""
@@ -361,20 +378,21 @@ class ActiveTime:
                 continue
             begin = max(t - round(duration * 1e6), self.floor)
             work.append((t > self.start, not f.get("agent_id"), begin, t, f.get("agk_project", ""), f.get("agent_id")))
+        github_read, stages = self.github
         # first the time before the start, then the subagents, then the orchestrator
         stretches, self.waiting = self.waiting, []
         for new, _, begin, end, project, agent in sorted(work, key=lambda w: w[:4]):
             ns = cover(self.covered.setdefault(project, []), begin, end)
             if new and ns:
-                stretches.append((end, project, agent, ns))
-        for t, project, agent, ns in stretches:
+                stretches.append((end, begin if agent else end, project, agent, ns))
+        for end, at, project, agent, ns in stretches:
             role = self.roles.get((project, agent)) if agent else "orchestrator"
-            if role is None:
-                if now - t < ROLE_WAIT:
-                    self.waiting.append((t, project, agent, ns))
-                    continue
-                role = "other"
-            self.counted[(project, role)] = self.counted.get((project, role), 0) + ns
+            if (role is None or github_read <= at) and now - end < WAIT:
+                self.waiting.append((end, at, project, agent, ns))
+                continue
+            marker = pick_marker(stages.get(project), github_time(at)) or {"stage": "", "issue": "", "launch": ""}
+            key = (project, marker["stage"], marker["issue"], role or "other", marker["launch"])
+            self.counted[key] = self.counted.get(key, 0) + ns
 
     def seconds(self):
         return {key: ns / SECOND for key, ns in self.counted.items()}
@@ -423,9 +441,9 @@ def render_active(active):
     name = "agk_claude_active_seconds_total"
     lines = [f"# HELP {name} Active seconds of Claude Code: the union of its model requests and tool calls.",
              f"# TYPE {name} counter"]
-    lines += [_series(name, {"agk_project": project, "role": role, "run": active.start // SECOND},
-                      repr(round(seconds, 3)))
-              for (project, role), seconds in sorted(active.seconds().items())]
+    lines += [_series(name, {**dict(zip(("agk_project", "stage", "issue", "role", "launch"), key)),
+                             "run": active.start // SECOND}, repr(round(seconds, 3)))
+              for key, seconds in sorted(active.seconds().items())]
     return "\n".join(lines) + "\n"
 
 
@@ -446,14 +464,15 @@ def read_projects_file(directory):
 
 
 def read_facts(directory):
-    """One full read: {"issues", "markers", "limits"}. Raises ReadError when a GitHub read fails."""
-    issues, markers = [], []
+    """One full read: {"issues", "markers", "limits", "stages"}. Raises ReadError when a GitHub read fails."""
+    issues, markers, stages = [], [], {}
     for entry in read_projects_file(directory):
         facts = read_project(entry)
         issues += facts["issues"]
+        stages[entry["project"]] = facts["stages"]
         if facts["marker"]:
             markers.append(facts["marker"])
-    return {"issues": issues, "markers": markers, "limits": read_usage_limits(directory)}
+    return {"issues": issues, "markers": markers, "limits": read_usage_limits(directory), "stages": stages}
 
 
 def escape(value):
@@ -508,9 +527,11 @@ class Facts:
         self.active_error = False
 
     def refresh(self):
+        begin = time.time_ns()
         try:
-            directory = self.directory or state_dir()
-            text = render(read_facts(directory), time.time())
+            facts = read_facts(self.directory or state_dir())
+            text = render(facts, time.time())
+            self.active.github = (begin, facts["stages"])
         except Exception as e:  # any error: keep the previous facts, log it, go on
             log(f"read failed, previous facts kept: {e}")
             return False

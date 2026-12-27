@@ -119,6 +119,21 @@ def test_marker_stage_level_after_close(rig):
 
 
 @pytest.mark.integration
+def test_marker_at_an_earlier_time(rig):
+    # the active seconds (issue #333) ask for the marker at the time of a call
+    rig.fx["subs"]["5"][2]["closed_at"] = "2026-01-01T11:30:00Z"
+    rig.comments({"12": [receipt("pm", 1, "2026-01-01T10:00:00Z"), receipt("qa", 1, "2026-01-01T11:00:00Z")],
+                  "10": [receipt("pm", 1, "2026-01-01T12:00:00Z")]})
+    stages = rig.read()["stages"]["own/demo"]
+    got = {t: tuple(facts.pick_marker(stages, f"2026-01-01T{t}Z").values()) for t in
+           ("09:59:59", "10:00:00", "10:59:59", "11:29:59", "11:30:00", "12:00:00")}
+    assert got == {"09:59:59": ("5", "", "orchestrator", ""), "10:00:00": ("5", "12", "pm", "pm-1"),
+                   "10:59:59": ("5", "12", "pm", "pm-1"), "11:29:59": ("5", "12", "qa-claude", "qa-1"),
+                   "11:30:00": ("5", "", "orchestrator", ""), "12:00:00": ("5", "10", "pm", "pm-1")}
+    assert rig.calls()[1]["args"][-1] == ".[] | {number, title, state, closed_at}"
+
+
+@pytest.mark.integration
 def test_marker_planner_on_stage_issue(rig):
     rig.comments({"10": [receipt("engineer", 1, "2026-01-01T11:00:00Z")],
                   "5": [receipt("planner", 1, "2026-01-01T12:00:00Z")]})
@@ -163,7 +178,7 @@ def test_marker_ignores_comments_of_others(rig):
 def test_no_open_stage_gives_no_marker(rig):
     rig.fx["stages"] = []
     rig.comments({})
-    assert rig.read() == {"issues": [], "markers": [], "limits": {}}
+    assert rig.read() == {"issues": [], "markers": [], "limits": {}, "stages": {"own/demo": []}}
 
 
 @pytest.mark.integration

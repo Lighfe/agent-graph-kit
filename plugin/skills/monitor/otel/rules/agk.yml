@@ -10,9 +10,9 @@
 # The two series with agk_ come from the host process facts.py, not from the Collector.
 #   claude_code.token.usage         -> claude_code_token_usage_tokens_total
 #                                      labels agk_project, model, query_source, agent_name, type
-#   agk_claude_active_seconds_total{agk_project, role, run}   (facts.py, issue #333): the active seconds of
-#                                      Claude Code, from the Loki events claude_code.api_request and
-#                                      claude_code.tool_result
+#   agk_claude_active_seconds_total{agk_project, stage, issue, role, launch, run}   (facts.py, issue #333):
+#                                      the active seconds of Claude Code, from the Loki events
+#                                      claude_code.api_request and claude_code.tool_result
 #   codex.turn.token_usage          -> codex_turn_token_usage_sum (histogram sum), label token_type
 #                                      (input, cached_input, output); no unit, so no unit suffix
 #   codex.api_request.duration_ms   -> codex_api_request_duration_ms_milliseconds_sum when Codex
@@ -40,21 +40,25 @@
 #
 # agk:active_seconds:1m and the source of the active time (issue #333): the counter
 # claude_code.active_time.total of Claude Code names no role and stops after the first minutes, so it is not
-# used. facts.py computes the union of the model requests and tool calls per role instead:
+# used. facts.py computes the union of the model requests and tool calls per launch and role instead:
+#   - stage, issue and launch come from the counter, not from agk_marker: facts.py takes them from the launch
+#     receipt at the time of each call. The marker of the minute would give the last seconds of a launch to
+#     the next one when that one starts soon after it.
 #   - The end of a call is the first time that anything is known of it, so one minute can record more than
 #     60 s: a tool call of 180 s is one sample of 180. There is no limit per minute for Claude.
 #   - The label run is the start time of facts.py. After a restart the counter is a new series, which counts
 #     in full. A value that falls inside one series counts in full too (>= 0, as for the tokens).
 #   - The earlier value is searched 7 days back, not 5 minutes: facts.py keeps its value over a pause (for
 #     example a suspended machine), so the value after the pause holds old seconds.
-#   - A role with no new seconds gets no sample (> 0), as the counter keeps the series of each role.
+#   - A launch with no new seconds gets no sample (> 0), as the counter keeps the series of each launch.
 # The Codex counters still have no check for a restart (issue #350).
 #
 # Roles: query_source main is the orchestrator; agent_name pm, software-engineer and
 # frontend-engineer (engineer), qa-engineer (qa-claude), planner; any other subagent is other;
 # Codex is qa-codex. An optional plugin prefix of the agent name (agk:pm) is accepted.
 # Codex input counts its cached input; the rules subtract it, the cached part is cache_read.
-# stage, issue and launch come from agk_marker of the same agk_project; without a marker they are empty.
+# stage, issue and launch come from agk_marker of the same agk_project (for the active seconds of Claude: from
+# the counter); without a marker they are empty.
 # Active time: facts.py gives each second of a project to one Claude role only (a subagent before the
 # orchestrator). Codex counts next to it, at most 60 s per minute.
 groups:
@@ -91,9 +95,9 @@ groups:
             unless on (agk_project) agk_marker
       - record: agk:active_seconds:1m
         expr: |
+          (sum by (agk_project, stage, issue, role, launch) (((agk_claude_active_seconds_total - last_over_time(agk_claude_active_seconds_total[7d] offset 1m)) >= 0) or agk_claude_active_seconds_total) > 0)
+          or
           (
-          (sum by (agk_project, role) (((agk_claude_active_seconds_total - last_over_time(agk_claude_active_seconds_total[7d] offset 1m)) >= 0) or agk_claude_active_seconds_total) > 0)
-           or
           label_replace(clamp_max(sum by (agk_project) (
             label_replace(((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) - (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))) or ((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))), "part", "api", "", "")
              or
@@ -104,8 +108,6 @@ groups:
             max by (agk_project, stage, issue, launch) (agk_marker)
           or
           (
-          (sum by (agk_project, role) (((agk_claude_active_seconds_total - last_over_time(agk_claude_active_seconds_total[7d] offset 1m)) >= 0) or agk_claude_active_seconds_total) > 0)
-           or
           label_replace(clamp_max(sum by (agk_project) (
             label_replace(((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) - (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))) or ((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))), "part", "api", "", "")
              or

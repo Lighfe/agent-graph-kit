@@ -30,7 +30,7 @@ tests:
   - name: active_subagent_with_marker
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '0 50'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1 1'
@@ -44,9 +44,9 @@ tests:
   - name: active_orchestrator_next_to_a_subagent
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="orchestrator", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="l1", run="1"}'
         values: '0 10'
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '0 50'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1 1'
@@ -58,6 +58,27 @@ tests:
             value: 50
           - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="l1"}'
             value: 10
+
+  # the marker is on the next launch already: late seconds stay with the launch that facts.py names
+  - name: active_seconds_keep_their_launch
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="pm", launch="pm-1", run="1"}'
+        values: '30 50 50'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1", run="1"}'
+        values: '_ 9 60'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="pm", launch="pm-1"}'
+        values: '1 _ _'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1"}'
+        values: '_ 1 1'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 2m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="pm", launch="pm-1"}'
+            value: 50
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1"}'
+            value: 60
 
   - name: codex_cached_input_split
     interval: 1m
@@ -123,7 +144,7 @@ tests:
   - name: active_long_tool_call_in_full
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '0 180'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1 1'
@@ -138,7 +159,7 @@ tests:
   - name: active_first_value_and_quiet_minutes
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '_ 30 30 30 45 45x15'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1x20'
@@ -158,9 +179,9 @@ tests:
   - name: active_restart_with_a_new_run
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '100 400 _x18'
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="2"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="2"}'
         values: '_x2 50 80 80x16'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1x20'
@@ -179,9 +200,9 @@ tests:
   - name: active_restart_with_a_new_run_and_a_higher_value
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '100 400 _x18'
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="2"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="2"}'
         values: '_x2 900 950 950x16'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1x20'
@@ -200,7 +221,7 @@ tests:
   - name: active_restart_in_the_same_series
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '100 400 50 80 80x16'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1x20'
@@ -220,7 +241,7 @@ tests:
   - name: active_pause_without_restart
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '100 400 _x9 430 430x8'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1x20'
@@ -234,9 +255,9 @@ tests:
   - name: active_codex_next_to_claude
     interval: 1m
     input_series:
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="orchestrator", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="l1", run="1"}'
         values: '0 20'
-      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", run="1"}'
         values: '0 90'
       - series: 'codex_api_request_duration_ms_milliseconds_sum{agk_project="p"}'
         values: '0 30000'

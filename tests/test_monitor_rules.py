@@ -60,7 +60,8 @@ def test_active_seconds_rule_reads_the_counter_of_facts():
     rule = text[text.index("- record: agk:active_seconds:1m"):]
     counter = "agk_claude_active_seconds_total"
     term = f"((({counter} - last_over_time({counter}[7d] offset 1m)) >= 0) or {counter})"
-    assert rule.count(term) == 2  # with and without a marker
+    # the launch comes from the labels of the counter, not from the marker of the minute
+    assert rule.count(f"(sum by (agk_project, stage, issue, role, launch) ({term[1:-1]}) > 0)") == 1
     assert counter not in rule.replace(term, "")
     assert "# TYPE {name} counter" in FACTS_PY.read_text() and f'"{counter}"' in FACTS_PY.read_text()
     for name in ("agk.yml", "agk_test.yaml"):
@@ -70,6 +71,7 @@ def test_active_seconds_rule_reads_the_counter_of_facts():
 def test_promtool_cases_of_the_active_seconds():
     text = (RULES / "agk_test.yaml").read_text()
     for case in ("active_subagent_with_marker", "active_orchestrator_next_to_a_subagent",
+                 "active_seconds_keep_their_launch",
                  "active_no_marker_keeps_data", "active_long_tool_call_in_full", "active_restart_with_a_new_run",
                  "active_restart_with_a_new_run_and_a_higher_value", "active_restart_in_the_same_series",
                  "active_pause_without_restart", "active_codex_next_to_claude"):
