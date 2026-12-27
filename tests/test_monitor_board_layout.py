@@ -417,7 +417,7 @@ def test_queries_of_issue_336_have_promtool_cases():
         # promtool has a small limit of samples in memory, too small for a year of minutes
         expr = expr.replace("[365d:1m]", "[1h:1m]")
         for name, value in {"__rate_interval_ms": "3600000", "__rate_interval": "1h", "__range": "1h", "project": "p",
-                            "stage": "s1", "issue": "10", "launch_ago": "2220", "launch": "engineer-1", **values}.items():
+                            "stage": "s1", "issue": "10", "launch_ago": "2190", "launch": "engineer-1", **values}.items():
             expr = expr.replace("$" + name, value)
         assert "$_" not in expr
         return expr
@@ -898,7 +898,7 @@ def test_history_launch_list_is_the_launches_table():
     assert v["includeAll"] is False and v["multi"] is False and "current" not in v and "allowCustomValue" not in v
 
 
-BEFORE, AFTER = 240, 180  # seconds of margin before the first and after the last tokens of a launch
+BEFORE, AFTER = 270, 210  # seconds of margin before the first and after the last tokens of a launch
 
 
 def _launch_window(now, first, last, load=0.0):
@@ -931,15 +931,15 @@ def test_history_launch_window():
     regex = next(x["regex"] for x in history()["templating"]["list"] if x["name"] == "launch_ago")
     assert re.match(regex.strip("/").replace("(?<", "(?P<"), "{} 1845 1794585525738").group("value") == "1845"
     # the same window after a reload at any later time, and it holds the calls around the tokens: in the stored
-    # launches the first call was up to 115 s before the first tokens, the last one up to 47 s after the last
+    # launches the first call was up to 240 s before the first tokens, the last one up to 203 s after the last
     first, last = 1000.2, 1600.2
-    for now in (1781, 1785.3, 2600.7, 1000 + 86400 * 30):
+    for now in (1811, 1815.3, 2600.7, 1000 + 86400 * 30):
         start, end = _launch_window(now, first, last, load=5)
-        assert first - 300 <= start <= first - 200 and last + 100 <= end <= last + 300, now
+        assert first - 300 <= start <= first - 241 and last + 203 <= end <= last + 300, now
     # a launch in work: up to now, with the same start
     for now in (1600.9, 1700.3):
         start, end = _launch_window(now, first, last)
-        assert first - 300 <= start <= first - 200 and end == now, now
+        assert first - 300 <= start <= first - 241 and end == now, now
 
 
 NO_AGENT = 'label_replace(vector(0), "agent_id", "none", "", "")'

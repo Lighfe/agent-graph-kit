@@ -64,3 +64,20 @@ def test_docs_say_how_the_boards_find_the_role_of_a_tool_call():
     assert "no tool calls" not in entry and "stays empty" not in entry
     assert "`agent_id`" in entry and "docs/evidence/334-tool-calls-per-launch.md" in entry
     assert (ROOT / "docs/evidence/334-tool-calls-per-launch.md").is_file()
+
+
+def test_docs_say_what_the_panels_of_issue_336_show():
+    skill = (ROOT / "plugin/skills/monitor/SKILL.md").read_text()
+    spec = (ROOT / "docs/specs/2026-11-13-otel-monitoring-boards.md").read_text()
+    live, hist = _section(skill, "## The live board"), _section(skill, "## The history board")
+    for text in (live, spec):
+        assert "`codex.websocket_request`" in text and "first value" in text
+    for text in (hist, spec):
+        assert "side by side" in text and "no issue (stage work)" in text and "add up to the stage total" in text
+    # the steps window: the tokens of the launch, not its active seconds
+    assert "`agk:tokens:1m`" in hist and "agk:active_seconds:1m" not in hist
+    boards = (ROOT / "plugin/skills/monitor/grafana/boards/history.json").read_text()
+    assert boards.count("4.5 minutes before the first to 3.5 minutes after the last tokens of the launch in agk:tokens:1m") == 2
+    checked = _section(skill, "## Checked on real data")
+    assert "docs/evidence/336-board-query-fixes.md" in checked and "Counters with one sample" not in checked
+    assert (ROOT / "docs/evidence/336-board-query-fixes.md").is_file()

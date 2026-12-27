@@ -124,23 +124,23 @@ From top to bottom:
 7. **Telemetry** (a row, collapsed by default), time-series panels over the chosen time range:
    - token rate by kind (stacked, kind colours)
    - active time per hour, Claude and Codex
-   - API requests per minute, Claude and Codex
+   - API requests per minute, Claude and Codex: every model request counts at every time range (average per minute over the step). Codex: the events `codex.websocket_request`
    - API latency p50 and p95
    - API errors
    - tool calls by tool, and p95 tool duration
-   - lines of code added and removed
-   - commits and pull requests
+   - lines of code added and removed, per hour
+   - commits and pull requests, per hour. In both, the first value of a counter and the first value after it started again count in full
 
 ### History board ("Stages")
 
 From top to bottom:
 
-1. **Tokens per stage, by role** (bar chart, stacked): one bar per stage, typical stage as dashed line (rule in "Typical values")
-2. **Active time per stage, by role** (bar chart, stacked): same layout
+1. **Tokens per stage, by role** (bar chart, grouped): one group per stage, the roles side by side, the hover with each role and the stage total; typical stage as dashed line (rule in "Typical values")
+2. **Active time per stage, by role** (bar chart, stacked): one bar per stage, one segment per role
 3. **Token kinds per stage** (bar chart, stacked, kind colours)
-4. **Selected stage: tokens per issue, by role**: the same chart as on the live board, for the stage in the filter
+4. **Selected stage: tokens per issue, by role** (bar chart, stacked): like the chart on the live board, for the stage in the filter, with all tokens of the stage: the bars add up to the stage total of chart 1. Tokens without an issue have their own bar "no issue (stage work)", split by role; an issue that the stage list does not know has a bar with its number
 5. **Most expensive issues of all stages** (horizontal bar chart, stacked by role): the top 10, labelled with stage and issue
-6. **Drill-down**: a click on a stage bar sets the stage, a click on an issue bar opens its launches, a click on a launch opens its steps. The steps of a launch are a bar chart: one bar per tool call with its duration (rose above 2 minutes; hover gives the tool and target), and a line for the context size. Below it, a compact launches table and a compact steps table, with the column rules of the live board table
+6. **Drill-down**: a click on a stage bar sets the stage, a click on an issue bar opens its launches, a click on a launch opens its steps. The filter for the launch offers only the launches with a row in the launches table of the selected issue, and is empty when there is none. The time window of the steps comes from the token samples of the launch (only of the role that fits its name), with at most 5 minutes of margin on each side, and holds every call of its subagents. The steps of a launch are a bar chart: one bar per tool call with its duration (rose above 2 minutes; hover gives the tool and target), and a line for the context size. Below it, a compact launches table and a compact steps table, with the column rules of the live board table
 7. **Kit document reads per role** (bar chart; hover gives the documents)
 
 ## Parts
