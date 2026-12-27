@@ -214,13 +214,18 @@ def same_issue(row, project, number):
 
 
 def tokens_of(record, project, number, start, end, last):
+    """The tokens per provider of the record lines in the round: the sum of the four token kinds.
+    Codex `input_tokens` includes the cached input, so the cached input of a Codex line counts once."""
     out = {}
     for row in record:
         if row.get("provider") is None or not same_issue(row, project, number):
             continue
         if not inside(row_time(row, "start"), start, end, last):
             continue
-        total = sum(int(row.get(k) or 0) for k in TOKEN_FIELDS)
+        counts = {k: int(row.get(k) or 0) for k in TOKEN_FIELDS}
+        if row["provider"] == "codex":
+            counts["input_tokens"] = max(counts["input_tokens"] - counts["cache_read_tokens"], 0)
+        total = sum(counts.values())
         out[row["provider"]] = out.get(row["provider"], 0) + total
     return out or None
 

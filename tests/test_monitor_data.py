@@ -277,6 +277,22 @@ def test_running_marks_recent_launch_active():
     assert recent["role"] == "engineer" and recent["issue"] == 3
 
 
+@pytest.mark.parametrize("inp, cached, out, total", [(100, 80, 5, 105), (10, 50, 2, 52)])
+def test_running_counts_codex_cached_input_once(inp, cached, out, total):
+    now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+    steps = [step("c", 1, now, role="qa-codex", input_tokens=inp, cache_read_tokens=cached,
+                  output_tokens=out, cache_creation_tokens=0)]
+    assert data.running(steps, now)[0]["tokens"] == total
+
+
+def test_running_applies_the_codex_rule_per_row():
+    now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+    kinds = {"role": "qa-codex", "cache_creation_tokens": 0}
+    steps = [step("c", 1, now, input_tokens=100, cache_read_tokens=80, output_tokens=5, **kinds),
+             step("c", 2, now, input_tokens=10, cache_read_tokens=50, output_tokens=2, **kinds)]
+    assert data.running(steps, now)[0]["tokens"] == 105 + 52
+
+
 def test_running_last_step_is_highest_seq():
     now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
     t = now - timedelta(minutes=1)

@@ -427,7 +427,7 @@ After each Codex run that ends `ok` (before the schema check), `qa-codex` append
 - Fields, and only these: `issue`, `time` (UTC, ISO 8601), `model`, `effort`, `input_tokens`, `cached_input_tokens`, `output_tokens`. No prompt text, comment text, output text or secret is written.
 - Source: the last `turn.completed` event on stdout of `codex exec --json`, field `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`; the event also has `cache_write_input_tokens` and `reasoning_output_tokens`, which are not recorded).
 - A run that ends in a failure writes no line (it has no `turn.completed` event). When stdout has no usage event, or the file cannot be written, no line is written and the QA result does not change.
-- `scripts/run_report.py --codex-usage <file>` sums the three token fields for each issue of the report.
+- `scripts/run_report.py --codex-usage <file>` sums input and output tokens for each issue of the report. The cached input counts once, since `input_tokens` includes `cached_input_tokens`: a line counts `max(input - cached, 0) + cached + output`.
 
 **Event streams** ([#268](https://github.com/Lighfe/agent-graph-kit/issues/268)). For each attempt that started the Codex process (ok, failed, invalid output, and timeout), `qa-codex` also saves the whole stdout of `codex exec --json` to a local file, before it looks at the result. A timeout saves the partial stream, decoded as UTF-8 with `errors="replace"`. The streams are local only: outside the git tree, never committed or posted. They can hold command output and messages, so the folder is private.
 

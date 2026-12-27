@@ -200,7 +200,8 @@ def _(data, frame, mo, project, stage, steps):
         mo.md(f"Now: `{data.rr.iso(_now)}`. `active`: the newest step time is at most 5 minutes before now. "
               "A Codex QA attempt counts as active only in the 5 minutes after its start, "
               "since its rows carry the attempt start as `time`. "
-              "Tokens so far: the sum of the four token kinds of the step rows."),
+              "Tokens so far: the sum of the four token kinds of the step rows; "
+              "the cached input of Codex counts once, since its input tokens include it."),
         mo.ui.table(frame(_rows, _cols), selection=None),
     ])
     return

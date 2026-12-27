@@ -121,8 +121,10 @@ def read_transcripts(folder):
 
 
 def read_codex_usage(path):
-    """Return {issue: total tokens (input + cached input + output)} from the Codex QA record
-    (scripts/codex_exec.py record_usage), or None for no path, a missing or an empty file.
+    """Return {issue: total tokens} from the Codex QA record (scripts/codex_exec.py record_usage),
+    or None for no path, a missing or an empty file. The total of a line is input + output: Codex
+    `input_tokens` includes the cached input, so the cached input counts once. When the cached count
+    is larger than the input (bad data), the cached count stands in for the input.
     A line that is not a JSON object with an integer issue is skipped."""
     if not path or not Path(path).is_file():
         return None
@@ -135,7 +137,8 @@ def read_codex_usage(path):
         try:
             d = json.loads(raw)
             n = d["issue"]
-            total = sum(d[f] for f in ("input_tokens", "cached_input_tokens", "output_tokens"))
+            cached = d["cached_input_tokens"]
+            total = max(d["input_tokens"] - cached, 0) + cached + d["output_tokens"]
         except (ValueError, KeyError, TypeError):
             continue
         if isinstance(n, int) and isinstance(total, int):

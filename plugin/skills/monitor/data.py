@@ -115,16 +115,22 @@ def seconds(line):
     return tidy((end - start).total_seconds()) if start and end else None
 
 
+def token_counts(row, codex):
+    """The four token kinds of one row. For a Codex row `input_tokens` is only the non-cached part,
+    max(input - cached, 0), since Codex input_tokens includes the cached input (cache_read_tokens)."""
+    counts = {k: number(row.get(k)) for k in TOKEN_KINDS}
+    if codex:
+        counts["input_tokens"] = max(counts["input_tokens"] - counts["cache_read_tokens"], 0)
+    return counts
+
+
 def weighted(line, weights):
     """The weighted tokens of one line, or None when its provider has no factors (also provider null).
     A Codex line weighs max(input - cached, 0) as input, since its input_tokens includes the cached input."""
     table = weights.get(line.get("provider")) if isinstance(weights, dict) and line.get("provider") else None
     if not isinstance(table, dict):
         return None
-    counts = {k: number(line.get(k)) for k in TOKEN_KINDS}
-    if line.get("provider") == "codex":
-        # Codex input_tokens includes the cached input (cache_read_tokens): weigh only the rest as input
-        counts["input_tokens"] = max(counts["input_tokens"] - counts["cache_read_tokens"], 0)
+    counts = token_counts(line, line.get("provider") == "codex")
     return sum(counts[k] * number(table.get(WEIGHT_KIND[k])) for k in TOKEN_KINDS)
 
 
@@ -349,8 +355,9 @@ def select_cases(rows, where):
 
 def running(steps, now, active_minutes=5, stage=None, project=None):
     """One row per launch of the steps (of `stage` and `project` when given): role, issue, start
-    (first step time), run time (newest step time minus start), tokens so far, the last step
-    (highest `seq`) and `active` (newest step time at most `active_minutes` before `now`)."""
+    (first step time), run time (newest step time minus start), tokens so far (the four token kinds;
+    the cached input of a Codex row counts once), the last step (highest `seq`) and `active` (newest
+    step time at most `active_minutes` before `now`)."""
     by_launch = {}
     for row in select(steps, {"stage": stage, "project": project}):
         if row.get("launch") is not None:
@@ -365,7 +372,7 @@ def running(steps, now, active_minutes=5, stage=None, project=None):
             "stage": last.get("stage"), "project": last.get("project"),
             "start": rr.iso(first), "newest_step": rr.iso(newest),
             "run_time_s": tidy((newest - first).total_seconds()) if times else None,
-            "tokens": sum(number(r.get(k)) for r in rows for k in TOKEN_KINDS),
+            "tokens": sum(sum(token_counts(r, r.get("role") == CODEX_ROLE).values()) for r in rows),
             "steps": len(rows), "last_seq": last.get("seq"), "last_tool": last.get("tool"),
             "last_target": last.get("target"),
             "active": newest is not None and (now - newest).total_seconds() <= active_minutes * 60,

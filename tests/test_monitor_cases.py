@@ -277,7 +277,7 @@ def test_tokens_and_seconds_join_by_time_inside_the_round():
         rec("a", "claude", t(2)),                       # before the round
         rec("b", "claude", t(6)),                       # engineer of the round: 10
         rec("b", "claude", t(6), i=100),                # last line per id wins: 109
-        rec("c", "codex", t(9), i=1000, o=0, cc=0, cr=500),  # second QA run: 1500
+        rec("c", "codex", t(9), i=1000, o=0, cc=0, cr=500),  # second QA run: 1000
         rec("d", None, t(7)),                           # issue line, no provider
         rec("e", "claude", t(7), issue=8),              # other issue
         rec("f", "claude", t(7), project="other/x"),    # other project
@@ -290,8 +290,15 @@ def test_tokens_and_seconds_join_by_time_inside_the_round():
         {"id": "s5", "project": PROJECT, "issue": 8, "time": t(6), "duration_s": 40},
     ])
     [case] = cases_of(standard_issue())
-    assert case["tokens"] == {"claude": 109, "codex": 1500}
+    assert case["tokens"] == {"claude": 109, "codex": 1000}
     assert case["seconds"] == 5.5
+
+
+@pytest.mark.parametrize("inp, cached, out, total", [(100, 80, 5, 105), (10, 50, 2, 52)])
+def test_codex_tokens_count_cached_input_once(inp, cached, out, total):
+    write_jsonl(os.environ["RUN_RECORD_FILE"], [rec("c", "codex", t(9), i=inp, o=out, cc=0, cr=cached)])
+    [case] = cases_of(standard_issue())
+    assert case["tokens"] == {"codex": total}
 
 
 def test_missing_files_give_null_cost():

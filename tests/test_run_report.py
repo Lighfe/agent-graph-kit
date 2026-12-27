@@ -142,9 +142,20 @@ def test_codex_usage_record(tmp_path, capsys):
     f.write_text(json.dumps(ISSUES))
     assert run_report.main(["--comments", str(f), "--issues", "1,2,3", "--codex-usage", str(rec)]) == 0
     out = capsys.readouterr().out
-    assert out.count("- Codex QA tokens: 136") == 1
-    assert out.count("- Codex QA tokens: 10\n") == 1
+    assert out.count("- Codex QA tokens: 116") == 1
+    assert out.count("- Codex QA tokens: 9\n") == 1
     assert out.count("- Codex QA tokens: no record") == 1  # issue 3
+
+
+@pytest.mark.parametrize("inp, cached, out, total", [(100, 80, 5, 105), (10, 50, 2, 52)])
+def test_codex_usage_counts_cached_input_once(tmp_path, capsys, inp, cached, out, total):
+    rec = tmp_path / "codex-qa-usage.jsonl"
+    rec.write_text(json.dumps({"issue": 1, "input_tokens": inp, "cached_input_tokens": cached,
+                               "output_tokens": out}) + "\n")
+    f = tmp_path / "issues.json"
+    f.write_text(json.dumps(ISSUES))
+    assert run_report.main(["--comments", str(f), "--issues", "1", "--codex-usage", str(rec)]) == 0
+    assert f"- Codex QA tokens: {total}\n" in capsys.readouterr().out
 
 
 def test_codex_usage_no_record_leaves_rest_unchanged(tmp_path, capsys):
