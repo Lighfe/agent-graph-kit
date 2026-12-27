@@ -9,9 +9,11 @@
 
 The stack (`compose.yaml` next to this file) is the OTel Collector, Prometheus, Loki and Grafana in Docker.
 Every port is on 127.0.0.1 only. Docker is needed for this part only.
-The Collector keeps only data of the projects in `<state dir>/monitor-projects.json`; `up` writes that
-file once with the current project when it is missing. The admin password of Grafana is in
-`<state dir>/grafana-admin` (mode 0600, made on the first `up`); this script prints the path, never the value.
+The Collector keeps only data of the projects in `<state dir>/monitor-projects.json`. Run `up` once in each
+project: it adds the current project to that file when no entry covers the current folder (issue #306). `up`
+never changes or removes an entry: edit an entry by hand when its repo moved or was renamed, and remove a repo
+added by mistake by hand. The admin password of Grafana is in `<state dir>/grafana-admin` (mode 0600, made on
+the first `up`); this script prints the path, never the value.
 `up` writes the alert rules of Grafana to `<state dir>/monitor-alerts.yaml` with the two limits
 AGK_ALERT_ISSUE_TOKENS and AGK_ALERT_STUCK_MINUTES (issue #327).
 `facts.py` (issue #310) runs on the host and listens on the gateway address of the compose network (never on
@@ -69,6 +71,7 @@ def _load(name, src):
 
 
 data = _load("agk_monitor_data", DATA)
+otel_headers = _load("agk_monitor_otel_headers", HEADERS_HELPER)
 
 
 def say(text, err=False):
@@ -146,6 +149,17 @@ def write_private(path, text):
         os.close(fd)
 
 
+def replace_file(path, content, mode):
+    """Write the bytes to a new file with this mode and rename it to `path`, so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "wb") as f:
+        os.fchmod(fd, mode)
+        f.write(content)
+    os.replace(tmp, path)
+
+
 def current_project():
     """`owner/name` of the repo in the current folder (`gh repo view`), or raise RuntimeError."""
     try:
@@ -154,26 +168,64 @@ def current_project():
     except (OSError, subprocess.SubprocessError) as e:
         raise RuntimeError(f"`gh repo view` did not run: {e}")
     slug = res.stdout.strip()
-    if res.returncode != 0 or not slug:
+    if res.returncode != 0 or not SLUG.fullmatch(slug):
         detail = (res.stderr or "").strip().splitlines()
         raise RuntimeError("`gh repo view` gave no owner/name" + (f" ({detail[-1]})" if detail else ""))
     return slug
 
 
+def current_repo():
+    """The top folder of the git repo of the current folder, or the current folder when git gives none."""
+    try:
+        res = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return str(Path.cwd())
+    top = res.stdout.rstrip("\n")
+    return top if res.returncode == 0 and top else str(Path.cwd())
+
+
+def usable(entries):
+    """The entries that `up` reads: a `project` of the form owner/name and a `repo`. The others stay in the file."""
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("repo"), str)
+            and isinstance(e.get("project"), str) and SLUG.fullmatch(e["project"])]
+
+
 def projects():
-    """The projects of `monitor-projects.json`. When the file is missing, write it once with the
-    current project (`owner/name` from `gh repo view`, the current folder as repo)."""
+    """The usable entries of `monitor-projects.json`, after the current project is added when it is missing.
+
+    The file changes only when no entry covers the current folder (the match of the otelHeadersHelper) and
+    `gh repo view` names a project that is not listed. Every other case prints a line that says why. Raise
+    RuntimeError when `gh` fails and there is no usable entry, ValueError when the file is not a JSON list."""
     path = projects_path()
-    if not path.exists():
-        entries = [{"project": current_project(), "repo": str(Path.cwd())}]
-        write_private(path, json.dumps(entries, indent=2) + "\n")
-        say(f"wrote {path} with {entries[0]['project']}")
-        return entries
-    entries = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        entries = []
     if not isinstance(entries, list):
         raise ValueError(f"{path}: not a list")
-    return [e for e in entries
-            if isinstance(e, dict) and isinstance(e.get("project"), str) and isinstance(e.get("repo"), str)]
+    known = usable(entries)
+
+    covered_by = otel_headers.project_for(Path.cwd(), entries)
+    if covered_by:
+        say(f"the current folder counts as {covered_by} (project list {path})")
+        return known
+    try:
+        project = current_project()
+    except RuntimeError as e:
+        if not known:
+            raise
+        say(f"warning: the current folder {Path.cwd()} is not in the project list {path}, so the boards do not "
+            f"show its data: {e}. The stack starts with the listed projects.", err=True)
+        return known
+    listed = next((e for e in known if e["project"].lower() == project.lower()), None)
+    if listed:
+        say(f"{listed['project']} is already listed with the folder {listed['repo']}, so Claude Code data of the "
+            f"current folder {Path.cwd()} is not kept. If the repo moved, edit its entry in {path}")
+        return known
+    entry = {"project": project, "repo": current_repo()}
+    replace_file(path, (json.dumps([*entries, entry], indent=2) + "\n").encode("utf-8"), 0o600)
+    say(f"added {project} ({entry['repo']}) to the project list {path}")
+    return [*known, entry]
 
 
 def install_headers_helper():
@@ -181,15 +233,7 @@ def install_headers_helper():
     Each `up` writes it again, so a plugin update reaches it. The file is replaced in one step
     (rename), so a session that starts meanwhile never runs half a file."""
     path = headers_helper_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
-    try:
-        os.fchmod(fd, 0o700)
-        os.write(fd, HEADERS_HELPER.read_bytes())
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+    replace_file(path, HEADERS_HELPER.read_bytes(), 0o700)
     return path
 
 

@@ -39,7 +39,18 @@ import sys
 if "--fail" in open(__import__("os").environ["FAKE_GH_MODE"]).read():
     sys.stderr.write("fake gh: no network in tests\\n")
     sys.exit(1)
-print("own/demo-project")
+print(__import__("os").environ.get("FAKE_GH_PROJECT", "own/demo-project"))
+"""
+
+
+# Knows only `git rev-parse --show-toplevel`; the answer is in FAKE_GIT_TOP (not set: not in a git repo).
+FAKE_GIT = """#!{python}
+import os, sys
+top = os.environ.get("FAKE_GIT_TOP")
+if sys.argv[1:] != ["rev-parse", "--show-toplevel"] or not top:
+    sys.stderr.write("fatal: not a git repository\\n")
+    sys.exit(128)
+print(top)
 """
 
 
@@ -235,14 +246,14 @@ def test_up_when_a_port_is_in_use_names_it_and_cleans_up(tmp_path):
 
 
 @pytest.mark.integration
-def test_up_writes_the_project_list_once_with_the_current_project(tmp_path):
+def test_up_writes_a_missing_project_list_and_reads_it_after(tmp_path):
     rig = Rig(tmp_path)
     res = rig.run("up")
     assert res.returncode == 0, output(res)
     assert json.loads(rig.projects_file.read_text()) == [{"project": "own/demo-project", "repo": str(rig.cwd)}]
     assert stat.S_IMODE(rig.projects_file.stat().st_mode) == 0o600
     assert up_call(rig)["env"]["AGK_PROJECT_PATTERN"] == "^(own/demo-project)$"
-    # a second run reads the file and does not ask gh again
+    # a second run reads the file; when gh fails, it goes on with the listed projects
     rig.gh_mode.write_text("--fail")
     rig.projects_file.write_text(json.dumps([{"project": "a/b.c", "repo": "/r"}, {"project": "d/e", "repo": "/s"}]))
     assert rig.run("up").returncode == 0
@@ -261,13 +272,174 @@ def test_up_without_a_project_list_and_without_gh_starts_nothing(tmp_path):
 
 @pytest.mark.integration
 def test_up_with_an_empty_project_list_starts_nothing(tmp_path):
-    rig = Rig(tmp_path)
+    rig = Rig(tmp_path, gh_fails=True)
     rig.state.mkdir(parents=True)
     rig.projects_file.write_text("[]")
     res = rig.run("up")
     assert res.returncode == 2
     assert "Nothing was started" in output(res)
     assert not rig.compose_calls()
+    assert rig.projects_file.read_text() == "[]"
+
+
+# --- the current project in the project list (issue #306) ---------------------------------------
+
+def write_list(rig, entries):
+    """Write the project list in a form that `up` itself never writes, and return its bytes."""
+    rig.state.mkdir(parents=True, exist_ok=True)
+    text = entries if isinstance(entries, str) else json.dumps(entries, indent=5) + "\n\n"
+    rig.projects_file.write_text(text)
+    return rig.projects_file.read_bytes()
+
+
+def pattern(rig):
+    return up_call(rig)["env"]["AGK_PROJECT_PATTERN"]
+
+
+def line_with(text, *parts):
+    """The one line that holds all the parts."""
+    lines = [l for l in text.splitlines() if all(str(p) in l for p in parts)]
+    assert len(lines) == 1, (parts, text)
+    return lines[0]
+
+
+@pytest.mark.integration
+def test_up_in_a_second_project_adds_it_to_the_list(tmp_path):
+    rig = Rig(tmp_path)
+    old = [
+        {"project": "z/first", "repo": "/r/first", "note": "extra key", "n": [1, {"k": None}]},
+        {"project": "own/demo-project"},                # no repo: `up` ignores it and keeps it
+        "not an object",
+        {"project": "not a slug", "repo": "/r/bad"},
+        {"project": "a/second", "repo": "/r/second"},
+    ]
+    before = write_list(rig, old)
+    rig.projects_file.chmod(0o644)
+    reader = tmp_path / "reader"
+    os.link(rig.projects_file, reader)  # the old file, as a reader that has it open sees it
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert json.loads(rig.projects_file.read_text()) == [*old, {"project": "own/demo-project", "repo": str(rig.cwd)}]
+    assert "added" in line_with(res.stdout, "own/demo-project", rig.projects_file)
+    assert pattern(rig) == "^(a/second|own/demo-project|z/first)$"
+    assert stat.S_IMODE(rig.projects_file.stat().st_mode) == 0o600
+    assert reader.read_bytes() == before  # replaced by a rename, not written in place
+    assert not list(rig.state.glob("*.tmp"))
+    # the next `up` in the same folder changes nothing
+    after = rig.projects_file.read_bytes()
+    assert rig.run("up").returncode == 0
+    assert rig.projects_file.read_bytes() == after
+
+
+@pytest.mark.parametrize("entries", [None, "[]", [{"project": "a/b", "repo": "/r"}]])
+@pytest.mark.integration
+def test_up_in_a_subfolder_writes_the_top_folder_of_the_repo(tmp_path, entries):
+    rig = Rig(tmp_path)
+    rig.write_fake("git", FAKE_GIT)
+    if entries is not None:
+        write_list(rig, entries)
+    top = rig.cwd
+    rig.cwd = top / "sub" / "deep"
+    rig.cwd.mkdir(parents=True)
+    res = rig.run("up", FAKE_GIT_TOP=str(top))
+    assert res.returncode == 0, output(res)
+    assert json.loads(rig.projects_file.read_text())[-1] == {"project": "own/demo-project", "repo": str(top)}
+
+
+@pytest.mark.parametrize("entries", [None, [{"project": "a/b", "repo": "/r"}]])
+@pytest.mark.integration
+def test_up_writes_the_current_folder_when_git_gives_none(tmp_path, entries):
+    rig = Rig(tmp_path)
+    rig.write_fake("git", FAKE_GIT)  # exits 128; the other tests have no git on PATH
+    if entries is not None:
+        write_list(rig, entries)
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert json.loads(rig.projects_file.read_text())[-1] == {"project": "own/demo-project", "repo": str(rig.cwd)}
+
+
+@pytest.mark.parametrize("gh_fails", [False, True])
+@pytest.mark.parametrize("sub", ["", "sub/module"])
+@pytest.mark.integration
+def test_up_in_a_covered_folder_leaves_the_list_as_it_is(tmp_path, sub, gh_fails):
+    # gh fails, or names another project than the list (a renamed repo, a submodule)
+    rig = Rig(tmp_path, gh_fails=gh_fails)
+    before = write_list(rig, [{"project": "other/one", "repo": "/r"}, {"project": "own/listed", "repo": str(rig.cwd)}])
+    rig.cwd = rig.cwd / sub
+    rig.cwd.mkdir(parents=True, exist_ok=True)
+    res = rig.run("up", FAKE_GH_PROJECT="own/another")
+    assert res.returncode == 0, output(res)
+    assert rig.projects_file.read_bytes() == before
+    line_with(res.stdout, "own/listed", "folder")
+    assert "own/another" not in output(res)
+    assert pattern(rig) == "^(other/one|own/listed)$"
+
+
+@pytest.mark.integration
+def test_up_next_to_a_listed_folder_is_not_covered(tmp_path):
+    rig = Rig(tmp_path)
+    write_list(rig, [{"project": "own/listed", "repo": str(rig.cwd)}])
+    rig.cwd = rig.cwd.with_name(rig.cwd.name + "-2")
+    rig.cwd.mkdir()
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert [e["project"] for e in json.loads(rig.projects_file.read_text())] == ["own/listed", "own/demo-project"]
+
+
+@pytest.mark.integration
+def test_up_in_a_second_folder_of_a_listed_project_names_the_listed_folder(tmp_path):
+    rig = Rig(tmp_path)
+    before = write_list(rig, [{"project": "Own/Demo-Project", "repo": "/r/first-clone"}])
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert rig.projects_file.read_bytes() == before
+    line_with(output(res), "Own/Demo-Project", "/r/first-clone", rig.projects_file)
+    assert pattern(rig) == "^(Own/Demo-Project)$"
+
+
+@pytest.mark.integration
+def test_up_warns_when_gh_fails_in_a_folder_that_is_not_listed(tmp_path):
+    rig = Rig(tmp_path, gh_fails=True)
+    before = write_list(rig, [{"project": "a/b", "repo": "/r"}, {"project": "no/repo"}])
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert rig.projects_file.read_bytes() == before
+    assert "gh repo view" in line_with(res.stderr, "warning", rig.cwd, "not in the project list", rig.projects_file)
+    assert pattern(rig) == "^(a/b)$"
+
+
+@pytest.mark.integration
+def test_up_without_gh_and_without_a_valid_entry_starts_nothing(tmp_path):
+    rig = Rig(tmp_path, gh_fails=True)
+    before = write_list(rig, [{"project": "no/repo"}, {"project": "not a slug", "repo": "/r"}])
+    res = rig.run("up")
+    assert res.returncode == 2
+    assert "gh repo view" in output(res)
+    assert not rig.compose_calls()
+    assert rig.projects_file.read_bytes() == before
+
+
+@pytest.mark.integration
+def test_up_adds_the_current_project_to_an_empty_list(tmp_path):
+    rig = Rig(tmp_path)
+    write_list(rig, "[]")
+    res = rig.run("up")
+    assert res.returncode == 0, output(res)
+    assert json.loads(rig.projects_file.read_text()) == [{"project": "own/demo-project", "repo": str(rig.cwd)}]
+    line_with(res.stdout, "own/demo-project", rig.projects_file)
+    assert pattern(rig) == "^(own/demo-project)$"
+
+
+@pytest.mark.parametrize("text", ["", "{not json", '{"project": "a/b", "repo": "/r"}', "null"])
+@pytest.mark.integration
+def test_up_with_a_broken_list_starts_nothing_and_keeps_it(tmp_path, text):
+    rig = Rig(tmp_path)
+    before = write_list(rig, text)
+    res = rig.run("up")
+    assert res.returncode == 2
+    assert "Nothing was started" in output(res)
+    assert not rig.compose_calls()
+    assert rig.projects_file.read_bytes() == before
 
 
 @pytest.mark.integration
