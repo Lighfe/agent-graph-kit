@@ -15,6 +15,7 @@ SKILL = ROOT / "plugin" / "skills" / "monitor"
 LIVE = SKILL / "grafana" / "boards" / "live.json"
 HISTORY = SKILL / "grafana" / "boards" / "history.json"
 RULES = SKILL / "otel" / "rules" / "agk.yml"
+PROMTOOL = SKILL / "otel" / "rules" / "agk_test.yaml"
 
 ROLE_COLOURS = {"orchestrator": "#332288", "pm": "#DDCC77", "engineer": "#117733", "qa-codex": "#88CCEE",
                 "qa-claude": "#882255", "planner": "#999933", "other": "#DDDDDD"}
@@ -213,7 +214,7 @@ def test_launch_table_columns():
         # the marker column is always there: the query gives 0 for a launch that is not above the p75
         assert maps[1]["options"]["0"]["text"].strip() == ""
     for ref in ("B", "D"):
-        assert re.search(r"\* 0 \+ 1\) or \(sum by \(issue, role, launch\) .* \* 0\)", by_ref[ref]), ref
+        assert re.search(r"\* 0 \+ 1\) or \(\(sum by \(issue, role, launch\) .* != 0\) \* 0\)", by_ref[ref]), ref
         # the p75 is over the launches of the other stages, one value per launch of an issue
         assert "sum by (stage, issue, role, launch)" in by_ref[ref], ref
     # the running launch: a teal dot before the role, by value mapping
@@ -323,12 +324,88 @@ def test_now_panel_fields():
     assert p["options"]["orientation"] == "auto"
     assert p["options"]["colorMode"] == "value"  # with "none" the role tile has no role colour
     shown = p["options"]["reduceOptions"]["fields"]
-    for name in ("role", "issue", "return", "active time", "tokens", "since last step", "tool_name", "facts age"):
-        assert name in shown
+    for name in ("role", "issue", "return", "active time", "tokens", "since last step", "last tool", "target",
+                 "facts age"):
+        assert re.fullmatch(shown.strip("/"), name), name
+    for name in ("tool_name", "agk_last_tool", "agk_target", "file_path", "full_command", "attempt", "launch"):
+        assert not re.fullmatch(shown.strip("/"), name), name
+    # the tiles "last tool" and "target" are the two labels of the Loki query
+    names = {o["matcher"]["options"]: x["value"] for o in p["fieldConfig"]["overrides"] for x in o["properties"]
+             if x["id"] == "displayName"}
+    assert names == {"agk_last_tool": "last tool", "agk_target": "target"}
+    # one automatic size for all tiles would make every tile unreadable next to a target of 100 characters
+    assert p["options"]["text"]["valueSize"] >= 12
     legends = {t.get("legendFormat") for t in p["targets"]}
-    assert {"return", "active time", "tokens", "since last step", "facts age"} <= legends
+    assert {"active time", "tokens", "since last step", "facts age"} <= legends
     age = next(t for t in p["targets"] if t.get("legendFormat") == "facts age")
     assert age["expr"] == "(time() - agk_facts_last_success_seconds) > 120"
+
+
+def test_now_shows_the_launch_of_its_table_row():
+    """Issue #335: "Now" and the row of the launch in "Launches of this stage" show the same numbers."""
+    p = top(board())["Now"]
+    by_ref = {t["refId"]: t["expr"] for t in p["targets"]}
+    # the return from the launch name of the marker, not from the launches in the data; none without a number
+    assert by_ref["B"] == ('sum by (attempt) (label_replace(agk_marker{agk_project="$project",launch=~".+-[0-9]+"},'
+                           ' "attempt", "$1", "launch", ".*-(\\\\d+)$"))')
+    steps = {x["id"]: x["options"] for x in p["transformations"]}
+    assert steps["convertFieldType"]["conversions"] == [{"targetField": "attempt", "destinationType": "number"}]
+    assert steps["calculateField"]["alias"] == "return"
+    assert steps["calculateField"]["binary"] == {"left": "attempt", "operator": "-", "right": "1"}
+    # tokens and active time of the role and launch of the marker, not of all roles
+    for ref, name in (("C", "agk:active_seconds:1m"), ("D", "agk:tokens:1m")):
+        assert by_ref[ref] == (
+            f'sum(sum_over_time({name}{{agk_project="$project"}}[$__range]) * on (agk_project, stage, issue, role, launch)'
+            ' group_left () agk_marker{agk_project="$project"}) != 0'), ref
+
+
+LAUNCH_ROLES = {'role="pm"': "pm", 'role="engineer"': "engineer", 'role=~"qa-codex|qa-claude"': "qa"}
+
+
+@pytest.mark.parametrize("load, title", [(board, "Launches of this stage"), (history, "Launches of the issue")],
+                         ids=["live", "history"])
+def test_launches_tables_have_one_full_row_per_launch(load, title):
+    """Issue #335: a row belongs to a launch when the role fits the launch name, and has issue, role and return."""
+    p = top(load())[title]
+    by_ref = {t["refId"]: t["expr"] for t in p["targets"]}
+    selector = re.compile(r'(agk:(?:tokens|active_seconds):1m)\{([^}]*)\}')
+    for ref, expr in by_ref.items():
+        # the count of the stages with data needs no launch
+        expr = re.sub(r"count\(count by \(stage\) \(last_over_time\([^)]*\)\)\)", "", expr)
+        found = selector.findall(expr)
+        assert found, ref
+        roles = []
+        for _, labels in found:
+            m = re.search(r'(role=~?"[^"]+"),launch=~"(\w+)-\[0-9\]\+"$', labels)
+            assert m and LAUNCH_ROLES[m.group(1)] == m.group(2), (ref, labels)
+            roles.append(m.group(2))
+        assert roles == ["pm", "engineer", "qa"] * (len(roles) // 3), ref
+    # issue, role and attempt come from a query over tokens and active time, so each key has them
+    for name in ("agk:tokens:1m", "agk:active_seconds:1m"):
+        assert name in by_ref["A"]
+        assert name in by_ref["F" if load is board else "D"]  # the start
+    assert '"attempt", "$1", "launch"' in by_ref["A"]
+    assert [ref for ref, expr in by_ref.items() if "attempt" in expr] == ["A"]
+    names = next(t for t in p["transformations"] if t["id"] == "organize")["options"]["renameByName"]
+    shown = {name: by_ref[value.removeprefix("Value #")] for value, name in names.items()}
+    assert "agk:active_seconds:1m" not in shown["tokens"] and "agk:tokens:1m" not in shown["active time"]
+    assert "Value #A" not in names
+
+
+def test_board_queries_have_promtool_cases():
+    """agk_test.yaml runs the queries of both tables and of "Now" on synthetic data; they must be those of the boards."""
+    text = PROMTOOL.read_text(encoding="utf-8")
+    stage = {"$__range": "1h", "$project": "p", "$stage": "s1", "$issue": "10"}
+    for load, title, refs in ((board, "Launches of this stage", "ABCDEFG"), (history, "Launches of the issue", "ABCDE"),
+                              (board, "Now", "BCD")):
+        exprs = {t["refId"]: t["expr"] for t in top(load())[title]["targets"]}
+        assert title == "Now" or "".join(sorted(exprs)) == refs
+        for ref in refs:
+            for project in ("p", "o") if title == "Now" else ("p",):
+                expr = exprs[ref]
+                for name, value in {**stage, "$project": project}.items():
+                    expr = expr.replace(name, value)
+                assert f"- expr: '{expr}'\n" in text, (title, ref, project)
 
 
 def test_active_time_panels_read_the_recorded_seconds():
@@ -346,7 +423,7 @@ def test_active_time_panels_read_the_recorded_seconds():
             assert "agk:active_seconds:1m" in expr, title
     now = next(t for title, t in queries(board()) if title == "Now" and t.get("legendFormat") == "active time")
     # the seconds of the role in work only, not those of the orchestrator next to it
-    assert "* on (agk_project, stage, issue, role, launch) agk_marker" in now["expr"]
+    assert "* on (agk_project, stage, issue, role, launch) group_left () agk_marker" in now["expr"]
 
 
 @BOARDS
@@ -404,7 +481,7 @@ LOKI_TOOL_FIELDS = {"tool_input", "file_path", "tool_parameters", "full_command"
 # The token counts and the model of a claude_code.api_request event:
 LOKI_API_FIELDS = {"input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "model"}
 # Labels the history board makes in its LogQL pipelines (label_format), and the parser error labels it drops:
-LOKI_DERIVED = {"agk_role", "agk_agent", "agk_target", "agk_context", "agk_tool", "agk_tokens", "agk_doc",
+LOKI_DERIVED = {"agk_role", "agk_agent", "agk_target", "agk_last_tool", "agk_context", "agk_tool", "agk_tokens", "agk_doc",
                 "__error__", "__error_details__"}
 LOKI_ALL = LOKI_FIELDS | LOKI_ROLE_FIELDS | LOKI_TOOL_FIELDS | LOKI_API_FIELDS | LOKI_DERIVED
 EVENTS = {"claude_code.tool_result", "claude_code.api_request", "claude_code.api_error", "codex.api_request"}
@@ -436,7 +513,8 @@ def test_queries_use_known_names(load):
                 if name not in LABELS:
                     assert name in known, (title, name)
         for m in re.finditer(r"\{([^{}]*)\}", expr):
-            for lab in re.findall(r"(\w+)\s*(?:=~|!~|!=|=)", re.sub(r'"(?:[^"\\]|\\.)*"', '""', m.group(1))):
+            # "$name = " in a Go template sets a variable of the template, not a label
+            for lab in re.findall(r"(?<!\$)\b(\w+)\s*(?:=~|!~|!=|=)", re.sub(r'"(?:[^"\\]|\\.)*"', '""', m.group(1))):
                 assert lab in labels_ok, (title, lab)
         for m in re.finditer(r"\b(?:by|on|group_left|group_right|without)\s*\(([^)]*)\)", bare):
             for lab in [x.strip() for x in m.group(1).split(",") if x.strip()]:
@@ -451,7 +529,7 @@ def test_queries_use_known_names(load):
             # label filters, parsers, label_format and drop name only known fields
             for lab in re.findall(r"\|\s*(\w+)\s*(?:=~|!~|!=|==|=|<=|>=|<|>)", plain):
                 assert lab in LOKI_ALL, (title, lab)
-            for m in re.finditer(r"\|\s*(?:json|label_format|drop)\s+([^|[]*)", plain):
+            for m in re.finditer(r"\|\s*(?:json|label_format|drop|keep)\s+([^|[]*)", plain):
                 for lab in re.findall(r"(\w+)\s*(?:=|,|$)", m.group(1)):
                     assert lab in LOKI_ALL, (title, lab)
             # the fields a template reads
@@ -777,7 +855,10 @@ def test_no_panel_shows_the_tool_input(load):
             continue
         assert "tool_input" not in t["expr"].replace(FILE_PATH, "").replace("| drop tool_input", ""), title
         if "_over_time" not in t["expr"]:  # a log query gives all attributes that it does not drop
-            assert "| drop tool_input" in t["expr"], (title, t["refId"])
+            if title == "Now":
+                assert t["expr"].endswith("| keep agk_last_tool, agk_target")
+            else:
+                assert "| drop tool_input" in t["expr"], (title, t["refId"])
     for p in panels(load()):
         assert "tool_input" not in json.dumps(p.get("transformations", [])), p["title"]
 
@@ -796,6 +877,48 @@ def test_now_shows_the_last_tool_of_the_role_in_work():
         f" or {NO_AGENT})")
     # it is read again at each refresh of the board
     assert next(v for v in b["templating"]["list"] if v["name"] == "now_agents")["refresh"] == 2
+
+
+def test_now_target_of_the_last_tool():
+    p = top(board())["Now"]
+    (expr,) = [x["expr"] for x in p["targets"] if x["datasource"]["type"] == "loki"]
+    # the answer has the two labels and nothing else of the event: the line is the tool name, and the parser errors
+    # (they can quote the text, and "keep" does not take them out) are dropped
+    assert expr.endswith(' | line_format "{{.agk_last_tool}}" | drop __error__, __error_details__'
+                         " | keep agk_last_tool, agk_target")
+    template = re.search(r"agk_target=`(.*?)`", expr).group(1)
+    assert template.startswith(
+        '{{ $target := "" }}{{ if or (eq .tool_name "Read") (eq .tool_name "Write") (eq .tool_name "Edit") }}'
+        '{{ $target = .file_path }}{{ else if eq .tool_name "Bash" }}{{ $target = .full_command }}{{ end }}')
+    assert set(re.findall(r"\.(\w+)", _strip_strings(template))) == {"tool_name", "file_path", "full_command"}
+    # masked and put on one line before the cut, so that no part of an address is left at the end
+    m = re.fullmatch(r'\{\{ regexReplaceAll "([^"]+)" \(regexReplaceAll "([^"]+)" \$target "([^"]+)"\) "([^"]+)"'
+                     r" \| trim \| trunc (\d+) \}\}", template[template.index("{{ regexReplaceAll"):])
+    space, mail, stars, blank, size = m.groups()
+    assert int(size) == 100
+
+    def shown(text):
+        text = re.sub(mail.replace("\\\\", "\\"), stars, text)
+        return re.sub(space.replace("\\\\", "\\"), blank, text).strip()[:int(size)]
+
+    for text, want in (
+            ("git config user.email jane@example.com", "git config user.email ***"),
+            ('git commit --author="Jane <jane.doe+x@mail.example.com>" -m x', 'git commit --author="Jane *** -m x'),
+            ("curl https://x.example/?to=jane%40example.com&n=1", "curl https://x.example/***"),
+            ("cd /r\n  ls\t-l\n", "cd /r ls -l"),
+            ("/r/node_modules/@types/node/index.d.ts", "/r/node_modules/***/node/index.d.ts"),
+            ("/r/docs/process.md", "/r/docs/process.md"),
+            ("x" * 95 + " jane@example.com", "x" * 95 + " ***"),
+            ("y" * 300, "y" * 100)):
+        assert shown(text) == want
+    # a long path gets places to break in the narrow tile, and no visible change
+    target = next(o for o in p["fieldConfig"]["overrides"] if o["matcher"]["options"] == "agk_target")
+    ((mapping,),) = [x["value"] for x in target["properties"] if x["id"] == "mappings"]
+    result = re.sub(r"\$(\d+)", r"\\g<\1>", mapping["options"]["result"]["text"])
+    for text in ("/home/u/repo/docs/process.md", "ls -l", "/a" * 30):
+        got = re.sub(mapping["options"]["pattern"], result, text)
+        assert got.replace("\u200b", "") == text
+        assert "/\u200b" in got or "/" not in text
 
 
 def test_history_role_of_a_kit_read():

@@ -59,6 +59,21 @@
 # Codex input counts its cached input; the rules subtract it, the cached part is cache_read.
 # stage, issue and launch come from agk_marker of the same agk_project (for the active seconds of Claude: from
 # the counter); without a marker they are empty.
+#
+# Which marker (issue #335): the last tokens of a launch are exported up to a minute after its end, when the
+# marker can name the next launch already. So a value of a subagent role (for agk:active_seconds:1m only the
+# Codex seconds) goes to the newest marker of its project WITH THAT ROLE, when that marker was there at most 5
+# minutes ago. That is the marker of the minute when it has the role, else an earlier launch, also when the marker
+# now names the orchestrator or is gone. All other values go to the marker of the minute: the orchestrator, the role
+# "other", and a role with no marker in the last 5 minutes. So a role and a launch that do not fit can still be
+# recorded: the first tokens of a launch can come before its marker. The launches tables of the boards leave such
+# rows out. Each value is recorded once, so the sum per project, role, kind and model does not change. Two launches
+# of one role within minutes (the PM on two issues) are not told apart: the newest one gets the late tokens.
+# How it is written: the inner vector gives stage, issue and launch for each project and role. topk (1, ...) takes
+# the newest marker of the role by the time of its last sample; the subquery looks back 6 minutes in steps of 15 s,
+# and ">= time() - 300" then cuts at 5 minutes. After it, one line for each role has the marker of the minute (a
+# new role of the rule needs a line here, else its tokens lose stage, issue and launch).
+#
 # Active time: facts.py gives each second of a project to one Claude role only (a subagent before the
 # orchestrator). Codex counts next to it, at most 60 s per minute.
 groups:
@@ -68,19 +83,6 @@ groups:
       - record: agk:tokens:1m
         expr: |
           (
-          (sum by (agk_project, role, kind, model) (label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace((((claude_code_token_usage_tokens_total - last_over_time(claude_code_token_usage_tokens_total[5m] offset 1m)) >= 0) or claude_code_token_usage_tokens_total), "role", "other", "", ""), "role", "pm", "agent_name", "(?:.*:)?(?:pm)"), "role", "engineer", "agent_name", "(?:.*:)?(?:software-engineer|frontend-engineer)"), "role", "qa-claude", "agent_name", "(?:.*:)?(?:qa-engineer)"), "role", "planner", "agent_name", "(?:.*:)?(?:planner)"), "role", "orchestrator", "query_source", "main"), "kind", "$1", "type", "(input|output)"), "kind", "cache_read", "type", "cacheRead"), "kind", "cache_creation", "type", "cacheCreation")))
-           or
-          (label_replace(label_replace(clamp_min(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="input"} - last_over_time(codex_turn_token_usage_sum{token_type="input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="input"})) - sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"})), 0), "role", "qa-codex", "", ""), "kind", "input", "", ""))
-           or
-          (label_replace(label_replace((sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="input"} - last_over_time(codex_turn_token_usage_sum{token_type="input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="input"})) unless on (agk_project, model) sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"}))), "role", "qa-codex", "", ""), "kind", "input", "", ""))
-           or
-          (label_replace(label_replace(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"})), "role", "qa-codex", "", ""), "kind", "cache_read", "", ""))
-           or
-          (label_replace(label_replace(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="output"} - last_over_time(codex_turn_token_usage_sum{token_type="output"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="output"})), "role", "qa-codex", "", ""), "kind", "output", "", ""))
-          )
-            * on (agk_project) group_left (stage, issue, launch)
-            max by (agk_project, stage, issue, launch) (agk_marker)
-          or
           (
           (sum by (agk_project, role, kind, model) (label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace((((claude_code_token_usage_tokens_total - last_over_time(claude_code_token_usage_tokens_total[5m] offset 1m)) >= 0) or claude_code_token_usage_tokens_total), "role", "other", "", ""), "role", "pm", "agent_name", "(?:.*:)?(?:pm)"), "role", "engineer", "agent_name", "(?:.*:)?(?:software-engineer|frontend-engineer)"), "role", "qa-claude", "agent_name", "(?:.*:)?(?:qa-engineer)"), "role", "planner", "agent_name", "(?:.*:)?(?:planner)"), "role", "orchestrator", "query_source", "main"), "kind", "$1", "type", "(input|output)"), "kind", "cache_read", "type", "cacheRead"), "kind", "cache_creation", "type", "cacheCreation")))
            or
@@ -92,21 +94,45 @@ groups:
            or
           (label_replace(label_replace(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="output"} - last_over_time(codex_turn_token_usage_sum{token_type="output"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="output"})), "role", "qa-codex", "", ""), "kind", "output", "", ""))
           )
-            unless on (agk_project) agk_marker
+            * on (agk_project, role) group_left (stage, issue, launch)
+            (
+            (topk by (agk_project, role) (1, (timestamp(agk_marker{role!="orchestrator"}) or max_over_time(timestamp(agk_marker{role!="orchestrator"})[6m:15s])) >= time() - 300) >= bool 0)
+              or on (agk_project, role)
+            (
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "orchestrator", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "pm", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "engineer", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "qa-codex", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "qa-claude", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "planner", "", "")
+              or
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "other", "", "")
+            )
+            )
+          )
+            or on (agk_project, role, kind, model)
+          (
+          (sum by (agk_project, role, kind, model) (label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace((((claude_code_token_usage_tokens_total - last_over_time(claude_code_token_usage_tokens_total[5m] offset 1m)) >= 0) or claude_code_token_usage_tokens_total), "role", "other", "", ""), "role", "pm", "agent_name", "(?:.*:)?(?:pm)"), "role", "engineer", "agent_name", "(?:.*:)?(?:software-engineer|frontend-engineer)"), "role", "qa-claude", "agent_name", "(?:.*:)?(?:qa-engineer)"), "role", "planner", "agent_name", "(?:.*:)?(?:planner)"), "role", "orchestrator", "query_source", "main"), "kind", "$1", "type", "(input|output)"), "kind", "cache_read", "type", "cacheRead"), "kind", "cache_creation", "type", "cacheCreation")))
+           or
+          (label_replace(label_replace(clamp_min(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="input"} - last_over_time(codex_turn_token_usage_sum{token_type="input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="input"})) - sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"})), 0), "role", "qa-codex", "", ""), "kind", "input", "", ""))
+           or
+          (label_replace(label_replace((sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="input"} - last_over_time(codex_turn_token_usage_sum{token_type="input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="input"})) unless on (agk_project, model) sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"}))), "role", "qa-codex", "", ""), "kind", "input", "", ""))
+           or
+          (label_replace(label_replace(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="cached_input"} - last_over_time(codex_turn_token_usage_sum{token_type="cached_input"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="cached_input"})), "role", "qa-codex", "", ""), "kind", "cache_read", "", ""))
+           or
+          (label_replace(label_replace(sum by (agk_project, model) ((((codex_turn_token_usage_sum{token_type="output"} - last_over_time(codex_turn_token_usage_sum{token_type="output"}[5m] offset 1m)) >= 0) or codex_turn_token_usage_sum{token_type="output"})), "role", "qa-codex", "", ""), "kind", "output", "", ""))
+          )
       - record: agk:active_seconds:1m
         expr: |
           (sum by (agk_project, stage, issue, role, launch) (((agk_claude_active_seconds_total - last_over_time(agk_claude_active_seconds_total[7d] offset 1m)) >= 0) or agk_claude_active_seconds_total) > 0)
           or
           (
-          label_replace(clamp_max(sum by (agk_project) (
-            label_replace(((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) - (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))) or ((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))), "part", "api", "", "")
-             or
-            label_replace(((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) - (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))) or ((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))), "part", "tool", "", "")
-          ) / 1000, 60), "role", "qa-codex", "", "")
-          )
-            * on (agk_project) group_left (stage, issue, launch)
-            max by (agk_project, stage, issue, launch) (agk_marker)
-          or
+          (
           (
           label_replace(clamp_max(sum by (agk_project) (
             label_replace(((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) - (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))) or ((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))), "part", "api", "", "")
@@ -114,4 +140,21 @@ groups:
             label_replace(((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) - (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))) or ((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))), "part", "tool", "", "")
           ) / 1000, 60), "role", "qa-codex", "", "")
           )
-            unless on (agk_project) agk_marker
+            * on (agk_project, role) group_left (stage, issue, launch)
+            (
+            (topk by (agk_project, role) (1, (timestamp(agk_marker{role="qa-codex"}) or max_over_time(timestamp(agk_marker{role="qa-codex"})[6m:15s])) >= time() - 300) >= bool 0)
+              or on (agk_project, role)
+            (
+            label_replace(max by (agk_project, stage, issue, launch) (agk_marker), "role", "qa-codex", "", "")
+            )
+            )
+          )
+            or on (agk_project, role)
+          (
+          label_replace(clamp_max(sum by (agk_project) (
+            label_replace(((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) - (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))) or ((codex_api_request_duration_ms_milliseconds_sum or codex_api_request_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_api_request_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_api_request_duration_ms_sum[7d] offset 1m))), "part", "api", "", "")
+             or
+            label_replace(((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) - (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))) or ((codex_tool_call_duration_ms_milliseconds_sum or codex_tool_call_duration_ms_sum) unless ignoring(__name__) (last_over_time(codex_tool_call_duration_ms_milliseconds_sum[7d] offset 1m) or last_over_time(codex_tool_call_duration_ms_sum[7d] offset 1m))), "part", "tool", "", "")
+          ) / 1000, 60), "role", "qa-codex", "", "")
+          )
+          )

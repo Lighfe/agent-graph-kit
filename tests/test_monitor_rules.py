@@ -43,7 +43,7 @@ def test_tokens_rule_counts_a_restarted_counter_in_full():
     rule = text[text.index("- record: agk:tokens:1m"):text.index("- record: agk:active_seconds:1m")]
     counter = r'(?:claude_code_token_usage_tokens_total|codex_turn_token_usage_sum\{token_type="\w+"\})'
     term = rf"\(\(\(({counter}) - last_over_time\(\1\[5m\] offset 1m\)\) >= 0\) or \1\)"
-    assert len(re.findall(term, rule)) == 14  # with and without a marker: 1 Claude and 6 Codex terms each
+    assert len(re.findall(term, rule)) == 14  # with and without a launch: 1 Claude and 6 Codex terms each
     assert not re.search(counter, re.sub(term, "", rule))
 
 
@@ -75,4 +75,35 @@ def test_promtool_cases_of_the_active_seconds():
                  "active_no_marker_keeps_data", "active_long_tool_call_in_full", "active_restart_with_a_new_run",
                  "active_restart_with_a_new_run_and_a_higher_value", "active_restart_in_the_same_series",
                  "active_pause_without_restart", "active_codex_next_to_claude"):
+        assert f"  - name: {case}\n" in text, case
+
+
+ROLES = ["orchestrator", "pm", "engineer", "qa-codex", "qa-claude", "planner", "other"]
+
+
+def test_late_values_go_to_the_newest_launch_of_their_role():
+    # Issue #335: the promtool cases check the behaviour; this test checks that both rules have the same join.
+    text = (RULES / "agk.yml").read_text()
+    split = text.index("- record: agk:active_seconds:1m")
+    tokens, seconds = text[text.index("- record: agk:tokens:1m"):split], text[split:]
+    for rule, select, roles, key in ((tokens, 'role!="orchestrator"', ROLES, "agk_project, role, kind, model"),
+                                     (seconds, 'role="qa-codex"', ["qa-codex"], "agk_project, role")):
+        marker = f"timestamp(agk_marker{{{select}}})"
+        assert rule.count(f"(topk by (agk_project, role) (1, ({marker} or max_over_time({marker}[6m:15s])) >= time() - 300)"
+                          " >= bool 0)") == 1
+        # without a newer launch of the role: the marker of the minute, for every role that the rule records
+        assert re.findall(r'label_replace\(max by \(agk_project, stage, issue, launch\) \(agk_marker\), "role", "([^"]+)", "", ""\)',
+                          rule) == roles
+        assert rule.count("* on (agk_project, role) group_left (stage, issue, launch)") == 1
+        # and without any marker the value as it is
+        assert rule.count(f"or on ({key})\n") == (1 if rule is tokens else 2)
+    assert set(re.findall(r'"role", "([^"]+)", "(?:|agent_name|query_source)"', tokens)) == set(ROLES)
+
+
+def test_promtool_cases_of_late_values():
+    text = (RULES / "agk_test.yaml").read_text()
+    for case in ("late_engineer_tokens_after_the_marker_changed_to_qa",
+                 "late_codex_tokens_and_seconds_after_the_issue_was_closed",
+                 "tokens_and_seconds_without_a_recent_marker_of_the_role", "late_tokens_at_most_5_minutes",
+                 "late_tokens_go_to_the_newest_of_two_launches", "boards_launches_and_now"):
         assert f"  - name: {case}\n" in text, case

@@ -420,3 +420,391 @@ tests:
         exp_samples:
           - labels: '{agk_project="p", issue="10"}'
             value: 3229
+
+  # Late tokens (issue #335): the marker is on the next launch when the last tokens of a launch are recorded.
+  # "stale" ends a marker series, as the scrape does when facts.py serves another marker.
+  - name: late_engineer_tokens_after_the_marker_changed_to_qa
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '0 100 130 130'
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="main", type="output"}'
+        values: '0 0 7 7'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="output"}'
+        values: '0 0 5 9'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1"}'
+        values: '1 1 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-1"}'
+        values: '_ _ 1 1'
+    promql_expr_test:
+      - expr: 'agk:tokens:1m > 0'
+        eval_time: 2m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1", kind="output", model="m"}'
+            value: 30
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="qa-1", kind="output", model="m"}'
+            value: 7
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-1", kind="output"}'
+            value: 5
+      # no token is lost or counted twice
+      - expr: 'sum by (agk_project, role) (sum_over_time(agk:tokens:1m[1h]))'
+        eval_time: 3m
+        exp_samples:
+          - labels: '{agk_project="p", role="engineer"}'
+            value: 130
+          - labels: '{agk_project="p", role="orchestrator"}'
+            value: 7
+          - labels: '{agk_project="p", role="qa-codex"}'
+            value: 9
+
+  - name: late_codex_tokens_and_seconds_after_the_issue_was_closed
+    interval: 1m
+    input_series:
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="input"}'
+        values: '0 100 160'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="cached_input"}'
+        values: '0 80 120'
+      - series: 'codex_api_request_duration_ms_milliseconds_sum{agk_project="p"}'
+        values: '0 30000 42000'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-2"}'
+        values: '1 1 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="", role="orchestrator", launch=""}'
+        values: '_ _ 1'
+    promql_expr_test:
+      - expr: 'agk:tokens:1m'
+        eval_time: 2m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-2", kind="input"}'
+            value: 20
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-2", kind="cache_read"}'
+            value: 40
+      - expr: 'agk:active_seconds:1m'
+        eval_time: 2m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-2"}'
+            value: 12
+
+  # Recorded with the marker of the minute (p): its last engineer marker is 6 minutes old, and a marker of another
+  # project (q) never counts. The project r has no marker any more: the engineer had none and gets no stage, issue
+  # and launch, the pm had one 2 minutes ago
+  - name: tokens_and_seconds_without_a_recent_marker_of_the_role
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '0x9 50'
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="Explore", type="output"}'
+        values: '0x9 3'
+      - series: 'codex_api_request_duration_ms_milliseconds_sum{agk_project="p"}'
+        values: '0x9 4000'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1"}'
+        values: '1x4 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="11", role="pm", launch="pm-1"}'
+        values: '_x5 1x10'
+      - series: 'agk_marker{agk_project="q", stage="s2", issue="20", role="qa-codex", launch="qa-1"}'
+        values: '1x10'
+      - series: 'claude_code_token_usage_tokens_total{agk_project="r", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '0x9 60'
+      - series: 'claude_code_token_usage_tokens_total{agk_project="r", model="m", query_source="subagent", agent_name="pm", type="output"}'
+        values: '0x9 70'
+      - series: 'agk_marker{agk_project="r", stage="s3", issue="30", role="pm", launch="pm-2"}'
+        values: '1x8 stale'
+    promql_expr_test:
+      - expr: 'agk:tokens:1m > 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="11", role="engineer", launch="pm-1", kind="output", model="m"}'
+            value: 50
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="11", role="other", launch="pm-1", kind="output", model="m"}'
+            value: 3
+          - labels: 'agk:tokens:1m{agk_project="r", role="engineer", kind="output", model="m"}'
+            value: 60
+          - labels: 'agk:tokens:1m{agk_project="r", stage="s3", issue="30", role="pm", launch="pm-2", kind="output", model="m"}'
+            value: 70
+      - expr: 'agk:active_seconds:1m > 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="11", role="qa-codex", launch="pm-1"}'
+            value: 4
+
+  # the last marker of the role is exactly 5 minutes old at 9m, and 6 minutes at 10m
+  - name: late_tokens_at_most_5_minutes
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '0x8 50 90'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1"}'
+        values: '1x4 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="qa-claude", launch="qa-1"}'
+        values: '_x5 1x10'
+    promql_expr_test:
+      - expr: 'agk:tokens:1m > 0'
+        eval_time: 9m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1", kind="output", model="m"}'
+            value: 50
+      - expr: 'agk:tokens:1m > 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="qa-1", kind="output", model="m"}'
+            value: 40
+
+  - name: late_tokens_go_to_the_newest_of_two_launches
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="agk:pm", type="output"}'
+        values: '0 0 0 0 80'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="12", role="pm", launch="pm-1"}'
+        values: '1 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="11", role="pm", launch="pm-3"}'
+        values: '_ 1 1 stale'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="11", role="engineer", launch="engineer-1"}'
+        values: '_ _ _ 1 1'
+    promql_expr_test:
+      - expr: 'agk:tokens:1m > 0'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="11", role="pm", launch="pm-3", kind="output", model="m"}'
+            value: 80
+
+  # The queries of the boards (issue #335), as they are in live.json and history.json with $project, $stage, $issue
+  # and $__range filled in; tests/test_monitor_board_layout.py checks that they are the same. The recorded series
+  # are given here directly. Issue 10 of stage s1: engineer-1 with tokens only, engineer-3 (running) with both,
+  # qa-1 with active time only, qa-2. No row: tokens of the engineer under qa-1, the helper agent (other), the
+  # orchestrator, and pm-1 with nothing but zeros. The three other stages have an engineer launch of 200 tokens
+  # each, and mixed rows of 9000 that must not raise the 75th percentile
+  - name: boards_launches_and_now
+    interval: 1m
+    input_series:
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1", kind="output", model="m"}'
+        values: '_ 100'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-1", kind="input", model="m2"}'
+        values: '_ 30'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-3", kind="output", model="m"}'
+        values: '_x3 250 50'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-3"}'
+        values: '_x2 20 40'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="qa-1"}'
+        values: '_ 42'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="qa-claude", launch="qa-2", kind="output", model="m"}'
+        values: '_ 50'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="qa-claude", launch="qa-2"}'
+        values: '_ 12'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="qa-1", kind="output", model="m"}'
+        values: '_ 7'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="other", launch="engineer-3", kind="output", model="m"}'
+        values: '_ 9'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="other", launch="engineer-3"}'
+        values: '_ 5'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="engineer-3", kind="output", model="m"}'
+        values: '_ 11'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="engineer-3"}'
+        values: '_ 6'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="pm", launch="pm-1", kind="output", model="m"}'
+        values: '0 0 0'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s1", issue="11", role="pm", launch="pm-1", kind="output", model="m"}'
+        values: '_ 20'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s2", issue="20", role="engineer", launch="engineer-1", kind="output", model="m"}'
+        values: '_ 200'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s2", issue="20", role="engineer", launch="engineer-1"}'
+        values: '_ 100'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s2", issue="20", role="engineer", launch="qa-1", kind="output", model="m"}'
+        values: '_ 9000'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s3", issue="20", role="engineer", launch="engineer-1", kind="output", model="m"}'
+        values: '_ 200'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s3", issue="20", role="engineer", launch="engineer-1"}'
+        values: '_ 100'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s3", issue="20", role="engineer", launch="qa-1", kind="output", model="m"}'
+        values: '_ 9000'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s4", issue="20", role="engineer", launch="engineer-1", kind="output", model="m"}'
+        values: '_ 200'
+      - series: 'agk:active_seconds:1m{agk_project="p", stage="s4", issue="20", role="engineer", launch="engineer-1"}'
+        values: '_ 100'
+      - series: 'agk:tokens:1m{agk_project="p", stage="s4", issue="20", role="engineer", launch="qa-1", kind="output", model="m"}'
+        values: '_ 9000'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="engineer-3"}'
+        values: '1x10'
+      - series: 'agk:tokens:1m{agk_project="o", stage="s5", issue="", role="orchestrator", launch="", kind="output", model="m"}'
+        values: '_ 5'
+      - series: 'agk:active_seconds:1m{agk_project="o", stage="s5", issue="", role="orchestrator", launch=""}'
+        values: '_ 8'
+      - series: 'agk:tokens:1m{agk_project="o", stage="s5", issue="30", role="orchestrator", launch="pm-1", kind="output", model="m"}'
+        values: '_ 70'
+      - series: 'agk:active_seconds:1m{agk_project="o", stage="s5", issue="30", role="orchestrator", launch="pm-1"}'
+        values: '_ 80'
+      - series: 'agk:tokens:1m{agk_project="o", stage="s5", issue="", role="pm", launch="", kind="output", model="m"}'
+        values: '_ 6'
+      - series: 'agk_marker{agk_project="o", stage="s5", issue="", role="orchestrator", launch=""}'
+        values: '1x10'
+    promql_expr_test:
+      # live.json, Launches of this stage, A
+      - expr: 'label_replace((label_replace(label_join(((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch") and on (issue, role, launch) agk_marker{agk_project="p",stage="s1"}, "role", "● $1", "role", "(.*)") or (label_join(((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch") unless on (issue, role, launch) agk_marker{agk_project="p",stage="s1"})), "attempt", "$1", "launch", ".*-(\\d+)$")'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1", issue="10", role="engineer", launch="engineer-1", attempt="1"}'
+            value: 0
+          - labels: '{key="10/qa-codex/qa-1", issue="10", role="qa-codex", launch="qa-1", attempt="1"}'
+            value: 0
+          - labels: '{key="10/qa-claude/qa-2", issue="10", role="qa-claude", launch="qa-2", attempt="2"}'
+            value: 0
+          - labels: '{key="10/engineer/engineer-3", issue="10", role="● engineer", launch="engineer-3", attempt="3"}'
+            value: 0
+          - labels: '{key="11/pm/pm-1", issue="11", role="pm", launch="pm-1", attempt="1"}'
+            value: 0
+      # live.json, Launches of this stage, B
+      - expr: 'sum by (key) (label_join((((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) > on (role) group_left () quantile by (role) (0.75, (sum by (stage, issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage!="s1",stage!="",issue!="",role="pm",launch=~"pm-[0-9]+"}[365d]) or sum_over_time(agk:tokens:1m{agk_project="p",stage!="s1",stage!="",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[365d]) or sum_over_time(agk:tokens:1m{agk_project="p",stage!="s1",stage!="",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[365d])) != 0)) and on () (count(count by (stage) (last_over_time(agk:tokens:1m{agk_project="p",stage!="s1",stage!=""}[365d]))) >= 3)) * 0 + 1) or ((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1"}'
+            value: 0
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 1
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 0
+          - labels: '{key="11/pm/pm-1"}'
+            value: 0
+      # live.json, Launches of this stage, C
+      - expr: 'sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 60
+          - labels: '{key="10/qa-codex/qa-1"}'
+            value: 42
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 12
+      # live.json, Launches of this stage, D
+      - expr: 'sum by (key) (label_join((((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) > on (role) group_left () quantile by (role) (0.75, (sum by (stage, issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage!="s1",stage!="",issue!="",role="pm",launch=~"pm-[0-9]+"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage!="s1",stage!="",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage!="s1",stage!="",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[365d])) != 0)) and on () (count(count by (stage) (last_over_time(agk:active_seconds:1m{agk_project="p",stage!="s1",stage!=""}[365d]))) >= 3)) * 0 + 1) or ((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 0
+          - labels: '{key="10/qa-codex/qa-1"}'
+            value: 0
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 0
+      # live.json, Launches of this stage, E
+      - expr: 'topk by (key) (1, sum by (key, model) (label_join(sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h]), "key", "/", "issue", "role", "launch")) != 0)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1", model="m"}'
+            value: 100
+          - labels: '{key="10/engineer/engineer-3", model="m"}'
+            value: 300
+          - labels: '{key="10/qa-claude/qa-2", model="m"}'
+            value: 50
+          - labels: '{key="11/pm/pm-1", model="m"}'
+            value: 20
+      # live.json, Launches of this stage, F
+      - expr: 'min by (key) (label_join((min_over_time(timestamp(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"})[1h:1m])) and on (issue, role, launch) ((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch")) * 1000'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1"}'
+            value: 60000
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 120000
+          - labels: '{key="10/qa-codex/qa-1"}'
+            value: 60000
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 60000
+          - labels: '{key="11/pm/pm-1"}'
+            value: 60000
+      # live.json, Launches of this stage, G
+      - expr: 'sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",stage="s1",issue!="",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1"}'
+            value: 130
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 300
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 50
+          - labels: '{key="11/pm/pm-1"}'
+            value: 20
+      # history.json, Launches of the issue, A
+      - expr: 'label_replace(label_join(((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch"), "attempt", "$1", "launch", ".*-(\\d+)$")'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1", issue="10", role="engineer", launch="engineer-1", attempt="1"}'
+            value: 0
+          - labels: '{key="10/qa-codex/qa-1", issue="10", role="qa-codex", launch="qa-1", attempt="1"}'
+            value: 0
+          - labels: '{key="10/qa-claude/qa-2", issue="10", role="qa-claude", launch="qa-2", attempt="2"}'
+            value: 0
+          - labels: '{key="10/engineer/engineer-3", issue="10", role="engineer", launch="engineer-3", attempt="3"}'
+            value: 0
+      # history.json, Launches of the issue, B
+      - expr: 'sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 60
+          - labels: '{key="10/qa-codex/qa-1"}'
+            value: 42
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 12
+      # history.json, Launches of the issue, C
+      - expr: 'topk by (key) (1, sum by (key, model) (label_join(sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h]), "key", "/", "issue", "role", "launch")) != 0)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1", model="m"}'
+            value: 100
+          - labels: '{key="10/engineer/engineer-3", model="m"}'
+            value: 300
+          - labels: '{key="10/qa-claude/qa-2", model="m"}'
+            value: 50
+      # history.json, Launches of the issue, D
+      - expr: 'min by (key) (label_join((min_over_time(timestamp(agk:tokens:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"})[1h:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"})[1h:1m])) and on (issue, role, launch) ((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:active_seconds:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0) * 0), "key", "/", "issue", "role", "launch")) * 1000 - 60000'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1"}'
+            value: 0
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 60000
+          - labels: '{key="10/qa-codex/qa-1"}'
+            value: 0
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 0
+      # history.json, Launches of the issue, E
+      - expr: 'sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="pm",launch=~"pm-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role="engineer",launch=~"engineer-[0-9]+"}[1h]) or sum_over_time(agk:tokens:1m{agk_project="p",issue="10",role=~"qa-codex|qa-claude",launch=~"qa-[0-9]+"}[1h])) != 0), "key", "/", "issue", "role", "launch"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{key="10/engineer/engineer-1"}'
+            value: 130
+          - labels: '{key="10/engineer/engineer-3"}'
+            value: 300
+          - labels: '{key="10/qa-claude/qa-2"}'
+            value: 50
+      # live.json, Now, B
+      - expr: 'sum by (attempt) (label_replace(agk_marker{agk_project="p",launch=~".+-[0-9]+"}, "attempt", "$1", "launch", ".*-(\\d+)$"))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{attempt="3"}'
+            value: 1
+      # live.json, Now, C
+      - expr: 'sum(sum_over_time(agk:active_seconds:1m{agk_project="p"}[1h]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project="p"}) != 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 60
+      # live.json, Now, D
+      - expr: 'sum(sum_over_time(agk:tokens:1m{agk_project="p"}[1h]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project="p"}) != 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 300
+      # live.json, Now, B
+      - expr: 'sum by (attempt) (label_replace(agk_marker{agk_project="o",launch=~".+-[0-9]+"}, "attempt", "$1", "launch", ".*-(\\d+)$"))'
+        eval_time: 10m
+        exp_samples: []
+      # live.json, Now, C
+      - expr: 'sum(sum_over_time(agk:active_seconds:1m{agk_project="o"}[1h]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project="o"}) != 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 8
+      # live.json, Now, D
+      - expr: 'sum(sum_over_time(agk:tokens:1m{agk_project="o"}[1h]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project="o"}) != 0'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 5

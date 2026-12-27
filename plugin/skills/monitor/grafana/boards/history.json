@@ -1912,7 +1912,7 @@
    "id": 7,
    "type": "table",
    "title": "Launches of the issue",
-   "description": "One row per launch of a subagent on the issue in the filter (the orchestrator has no row), in start order. Return is the attempt number minus one. A click on a row opens the steps of that launch (sets the filter launch; the steps panels then show the first to last minute of the launch). Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
+   "description": "One row per launch of a subagent on the issue in the filter (the orchestrator has no row), in start order. A row belongs to a launch when the role fits its name (pm to pm-1, engineer to engineer-1, qa-codex and qa-claude to qa-1); other data has no row and stays in the bar charts. A launch with only tokens or only active time has a row too, the other cell is empty. Return is the attempt number minus one. A click on a row opens the steps of that launch (sets the filter launch; the steps panels then show the first to last minute of the launch). Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
    "datasource": {
     "type": "prometheus",
     "uid": "agk-prometheus"
@@ -1931,7 +1931,7 @@
       "uid": "agk-prometheus"
      },
      "refId": "A",
-     "expr": "label_replace(label_join(sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"}[$__range])), \"key\", \"/\", \"issue\", \"role\", \"launch\"), \"attempt\", \"$1\", \"launch\", \".*-(\\\\d+)$\")",
+     "expr": "label_replace(label_join(((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0) * 0), \"key\", \"/\", \"issue\", \"role\", \"launch\"), \"attempt\", \"$1\", \"launch\", \".*-(\\\\d+)$\")",
      "instant": true,
      "range": false,
      "editorMode": "code",
@@ -1943,7 +1943,7 @@
       "uid": "agk-prometheus"
      },
      "refId": "B",
-     "expr": "sum by (key) (label_join(sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"}[$__range])), \"key\", \"/\", \"issue\", \"role\", \"launch\"))",
+     "expr": "sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0), \"key\", \"/\", \"issue\", \"role\", \"launch\"))",
      "instant": true,
      "range": false,
      "editorMode": "code",
@@ -1955,7 +1955,7 @@
       "uid": "agk-prometheus"
      },
      "refId": "C",
-     "expr": "topk by (key) (1, sum by (key, model) (label_join(sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"}[$__range]), \"key\", \"/\", \"issue\", \"role\", \"launch\")))",
+     "expr": "topk by (key) (1, sum by (key, model) (label_join(sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range]), \"key\", \"/\", \"issue\", \"role\", \"launch\")) != 0)",
      "instant": true,
      "range": false,
      "editorMode": "code",
@@ -1967,7 +1967,19 @@
       "uid": "agk-prometheus"
      },
      "refId": "D",
-     "expr": "min by (key) (label_join(min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"})[$__range:1m]), \"key\", \"/\", \"issue\", \"role\", \"launch\")) * 1000 - 60000",
+     "expr": "min by (key) (label_join((min_over_time(timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"})[$__range:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"})[$__range:1m]) or min_over_time(timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"})[$__range:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"})[$__range:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"})[$__range:1m]) or min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"})[$__range:1m])) and on (issue, role, launch) ((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0) * 0), \"key\", \"/\", \"issue\", \"role\", \"launch\")) * 1000 - 60000",
+     "instant": true,
+     "range": false,
+     "editorMode": "code",
+     "format": "table"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "agk-prometheus"
+     },
+     "refId": "E",
+     "expr": "sum by (key) (label_join((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"pm\",launch=~\"pm-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[$__range]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[$__range])) != 0), \"key\", \"/\", \"issue\", \"role\", \"launch\"))",
      "instant": true,
      "range": false,
      "editorMode": "code",
@@ -2024,7 +2036,7 @@
        "names": [
         "issue",
         "role",
-        "Value #A",
+        "Value #E",
         "Value #B",
         "return",
         "model",
@@ -2041,7 +2053,7 @@
       "indexByName": {
        "issue": 0,
        "role": 1,
-       "Value #A": 2,
+       "Value #E": 2,
        "Value #B": 3,
        "return": 4,
        "model": 5,
@@ -2049,7 +2061,7 @@
        "launch": 7
       },
       "renameByName": {
-       "Value #A": "tokens",
+       "Value #E": "tokens",
        "Value #B": "active time",
        "Value #D": "start"
       }
