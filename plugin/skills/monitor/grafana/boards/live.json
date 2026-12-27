@@ -2534,7 +2534,7 @@
           "id": 26,
           "type": "timeseries",
           "title": "Lines of code added and removed",
-          "description": "Lines of code added and removed per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out.",
+          "description": "Lines of code added and removed per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out. The points are at least 15 minutes apart, so the newest value can show up to 15 minutes late.",
           "datasource": {
             "type": "prometheus",
             "uid": "agk-prometheus"
@@ -2591,7 +2591,7 @@
           "id": 27,
           "type": "timeseries",
           "title": "Commits and pull requests",
-          "description": "Commits and pull requests per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out.",
+          "description": "Commits and pull requests per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out. The points are at least 15 minutes apart, so the newest value can show up to 15 minutes late.",
           "datasource": {
             "type": "prometheus",
             "uid": "agk-prometheus"
