@@ -483,6 +483,59 @@ def test_orchestrator_empty_cost_state_falls_back_to_messages(tmp_path, monkeypa
     assert (m["input_tokens"], m["source"]) == (101, "transcript")
 
 
+# --- an outdated `cost-state` in a resumed main session (issue #317) ---
+
+A = asst("a1", "claude-x", (100, 200, 300, 400), "2026-10-21T09:05:00Z")
+B = asst("a2", "claude-x", (1, 2, 3, 4), "2026-10-21T09:10:00Z")
+
+
+def measured(tmp_path, monkeypatch, rows):
+    """Write the main session `rows` and one subagent (10, 20, 30, 40); return (token fields, source) of the measured line."""
+    folder = main_session(tmp_path, rows)
+    sub_launch(folder)
+    o = orch(run(tmp_path, [one_issue()], monkeypatch, folder=folder, keep_orch=True))
+    assert sorted(o) == [("claude-x", False), ("claude-x", True)]
+    m = o[("claude-x", False)]
+    assert o[("claude-x", True)]["source"] == m["source"]
+    return tuple(m[f] for f, _ in rr.USAGE_FIELDS), m["source"]
+
+
+def test_outdated_cost_state_below_subagents_sums_messages(tmp_path, monkeypatch):
+    rows = [A, cost_state(**{"claude-x": (5, 6, 7, 8)}), B]
+    assert measured(tmp_path, monkeypatch, rows) == ((101, 202, 303, 404), "transcript")
+
+
+def test_outdated_cost_state_above_subagents_sums_messages(tmp_path, monkeypatch):
+    rows = [A, cost_state(**{"claude-x": (1000, 2000, 3000, 4000)}), B]
+    assert measured(tmp_path, monkeypatch, rows) == ((101, 202, 303, 404), "transcript")
+
+
+def test_unusable_cost_state_does_not_make_an_outdated_one_current(tmp_path, monkeypatch):
+    rows = [A, cost_state(**{"claude-x": (1000, 2000, 3000, 4000)}), B, {"type": "cost-state", "modelUsage": "broken"}]
+    assert measured(tmp_path, monkeypatch, rows) == ((101, 202, 303, 404), "transcript")
+
+
+@pytest.mark.parametrize("after", [
+    [],
+    [A],  # a repeated line of an earlier message id
+    [asst("a3", "<synthetic>", (0, 0, 0, 0), "2026-10-21T09:11:00Z")],  # no token usage
+    [user("go on", "2026-10-21T09:12:00Z")],
+], ids=["nothing", "repeated-id", "zero-usage", "user-message"])
+def test_current_cost_state_minus_subagents(tmp_path, monkeypatch, after):
+    rows = [A, B, cost_state(**{"claude-x": (1000, 2000, 3000, 4000)})] + after
+    assert measured(tmp_path, monkeypatch, rows) == ((990, 1980, 2970, 3960), "session-total")
+
+
+def test_second_cost_state_after_a_message_is_used(tmp_path, monkeypatch):
+    rows = [A, cost_state(**{"claude-x": (500, 600, 700, 800)}), B, cost_state(**{"claude-x": (1000, 2000, 3000, 4000)})]
+    assert measured(tmp_path, monkeypatch, rows) == ((990, 1980, 2970, 3960), "session-total")
+
+
+def test_compacted_session_without_cost_state_sums_messages(tmp_path, monkeypatch):
+    rows = [A, {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-10-21T09:07:00Z"}, B]
+    assert measured(tmp_path, monkeypatch, rows) == ((101, 202, 303, 404), "transcript")
+
+
 # --- limit subcommand (issue #245) ---
 
 def test_limit_appends_line(tmp_path, monkeypatch):

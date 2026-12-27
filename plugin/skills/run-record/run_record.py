@@ -221,7 +221,10 @@ def build_lines(project, stage, issues, folder, paths=None):
 
 
 def read_main(path):
-    """Return {session, times, cost (last usable cost-state per model or None), sums (assistant sums)}."""
+    """Return {session, times, cost (last usable cost-state per model or None), sums (assistant sums)}.
+
+    A cost-state holds the totals of the moment it was written. When the session goes on (closed and
+    resumed), new messages follow it and it is outdated: `cost` is None again until the next one."""
     session = path.name[:-len(".jsonl")]
     times, cost, seen, sums = [], None, set(), {}
     records = read_records(path)
@@ -257,7 +260,10 @@ def read_main(path):
                 continue
             row = sums.setdefault(model, dict.fromkeys((f for f, _ in USAGE_FIELDS), 0))
             for out_field, in_field in USAGE_FIELDS:
-                row[out_field] += int(usage.get(in_field) or 0)
+                tokens = int(usage.get(in_field) or 0)
+                row[out_field] += tokens
+                if tokens:
+                    cost = None
     return {"session": session, "times": times, "cost": cost, "sums": sums}
 
 
@@ -265,7 +271,7 @@ def orchestrator_lines(path, project, stage, subtract=()):
     """Return the measured and the estimate line of each model of the main session at `path`.
 
     Source is `cost-state` (minus the Claude subagent lines in `subtract`, when the totals include
-    them) or, when it is missing or unusable, the sum of the assistant messages of the transcript."""
+    them) or, when it is missing, unusable or outdated, the sum of the assistant messages of the transcript."""
     main = read_main(Path(path))
     if main is None:
         return []
