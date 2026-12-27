@@ -3,21 +3,25 @@
 # requires-python = ">=3.11"
 # ///
 """Facts for the monitoring boards (issue #310): stage issues, the attribution marker, the open launch
-(issue #327) and usage limits as Prometheus metrics on 127.0.0.1 or, when `board.py up` asks, on the gateway of the Docker network.
+(issue #327), usage limits and the active seconds of Claude Code (issue #333) as Prometheus metrics on 127.0.0.1 or, when `board.py up` asks, on the gateway of the Docker network.
 
-  uv run --script facts.py [--host ADDRESS] [--port N] [--interval SECONDS]
+  uv run --script facts.py [--host ADDRESS] [--port N] [--interval SECONDS] [--loki URL]
 
 Every 30 s it reads GitHub with `gh` (read only: `issue list`, `issue view`, `api` GET) for each project of
 `<state dir>/monitor-projects.json`, and the usage-limit files `usage-limits-claude.jsonl` and
-`usage-limits-codex.jsonl` in the same folder. It serves the result at
+`usage-limits-codex.jsonl` in the same folder. Every 10 s it reads the Claude Code events of the last minutes
+from Loki (read only, default `http://127.0.0.1:<AGK_LOKI_PORT, default 3100>`) and counts the active seconds
+per project and role (see "active seconds" below). It serves the result at
 `http://<host, default 127.0.0.1>:<AGK_FACTS_PORT, default 9464>/metrics`.
 The host must be a private or loopback IP address; `0.0.0.0`, `::`, an empty host and a public address are refused. `board.py up` starts it and `board.py down` stops it.
 An error in a read never stops the server: the previous metrics stay and the error goes to stderr (the log).
+GitHub and Loki are read apart, so an error of one does not stop the other.
 It writes no comment, no label and no file of a repo.
 Spec: docs/specs/2026-11-13-otel-monitoring-boards.md, "Attribution to project, stage and issue"
 """
 
 import argparse
+import bisect
 import importlib.util
 import ipaddress
 import json
@@ -28,6 +32,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -36,6 +42,8 @@ DEFAULT_PORT = 9464
 DEFAULT_INTERVAL = 30.0
 HOST = "127.0.0.1"
 GH_TIMEOUT = 120
+DEFAULT_LOKI_PORT = "3100"
+LOKI_TIMEOUT = 30
 
 # The pattern LAUNCH of `.claude/hooks/issue_state.py`: a launch receipt.
 ROLES = "pm|engineer|qa|planner"
@@ -282,6 +290,140 @@ def read_usage_limits(directory):
     return limits
 
 
+# --- active seconds of Claude Code (issue #333) ------------------------------------------------
+#
+# Each event `claude_code.api_request` and `claude_code.tool_result` in Loki has the duration of the call, and
+# its time is the end of the call: a period of work. The active time is the union of the periods. Prometheus
+# rules cannot read Loki, and a sum in Loki is no union, so it is computed here. All times are nanoseconds.
+
+SECOND = 10**9
+ACTIVE_INTERVAL = 10.0
+SEED = 24 * 3600 * SECOND  # how far back the first read goes, to know what an earlier process counted
+READ_OVERLAP = 600 * SECOND  # each read goes back this far before the last one, for events that come late
+ROLE_WAIT = 120 * SECOND  # how long an event of a subagent with no known name waits for the name
+PAGE = 5000  # the default max_entries_limit_per_query of Loki
+# `keep` leaves out all other fields: no account data, session id, command text or file path is read.
+EVENTS = ('{agk_project=~".+"} |~ "^claude_code[.](api_request|tool_result)$"'
+          " | keep agk_project, event_name, duration_ms, agent_id, agent_name, query_source")
+AGENT_ROLES = {"pm": "pm", "software-engineer": "engineer", "frontend-engineer": "engineer",
+               "qa-engineer": "qa-claude", "planner": "planner"}
+NO_WORK = {"prompt_suggestion", "generate_session_title"}  # query_source of requests that are no work
+
+
+def agent_role(name):
+    """The role of a subagent from its `agent_name`, with or without a plugin prefix (`agk:pm`)."""
+    return AGENT_ROLES.get(name.rsplit(":", 1)[-1], "other")
+
+
+def cover(periods, begin, end):
+    """Add [begin, end] to `periods` (a sorted list of [begin, end] with gaps between them) and return how
+    much of it was not covered before."""
+    if end <= begin:
+        return 0
+    i = bisect.bisect_left(periods, begin, key=lambda p: p[1])
+    j = bisect.bisect_right(periods, end, key=lambda p: p[0])
+    old = periods[i:j]
+    new = end - begin - sum(min(e, end) - max(b, begin) for b, e in old)
+    periods[i:j] = [[min([begin] + [b for b, _ in old]), max([end] + [e for _, e in old])]]
+    return new
+
+
+class ActiveTime:
+    """The active seconds per project and role since `start`, the start of this process.
+
+    A stretch of time counts once per project: it goes to the role that was counted first, and among the
+    events of one `add` to a subagent before the orchestrator. So an event that is read again adds nothing.
+    An event that ended before `start` only covers its time: an earlier process may have counted it."""
+
+    def __init__(self, start):
+        self.start = start
+        self.floor = start - SEED  # nothing before it is read or counted
+        self.covered = {}  # project: periods
+        self.roles = {}  # (project, agent_id): role
+        self.counted = {}  # (project, role): nanoseconds
+
+    def add(self, events, now):
+        """Count `events`, a list of (time, fields)."""
+        for _, f in events:
+            if f.get("agent_id") and f.get("agent_name"):
+                self.roles[(f.get("agk_project"), f["agent_id"])] = agent_role(f["agent_name"])
+        work = []
+        for t, f in events:
+            if f.get("query_source") in NO_WORK:
+                continue
+            try:
+                duration = float(f.get("duration_ms"))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(duration) or duration <= 0:
+                continue
+            project, agent = f.get("agk_project", ""), f.get("agent_id")
+            role = self.roles.get((project, agent)) if agent else "orchestrator"
+            if t > self.start and role is None:
+                if now - t < ROLE_WAIT:
+                    continue  # the next read gives it again
+                role = "other"
+            begin = max(t - round(duration * 1e6), self.floor)
+            work.append((t > self.start, role == "orchestrator", begin, t, project, role))
+        # first the time before the start, then the subagents, then the orchestrator
+        for new, _, begin, end, project, role in sorted(work, key=lambda w: w[:4]):
+            seconds = cover(self.covered.setdefault(project, []), begin, end)
+            if new:
+                self.counted[(project, role)] = self.counted.get((project, role), 0) + seconds
+
+    def seconds(self):
+        return {key: ns / SECOND for key, ns in self.counted.items()}
+
+
+def default_loki_url():
+    return f"http://127.0.0.1:{os.environ.get('AGK_LOKI_PORT') or DEFAULT_LOKI_PORT}"
+
+
+# No proxy: Loki is on this machine.
+fetch = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+
+def loki_get(url):
+    """The JSON answer of a GET."""
+    try:
+        with fetch(url, timeout=LOKI_TIMEOUT) as resp:
+            return json.loads(resp.read())
+    except (OSError, ValueError) as e:
+        raise ReadError(str(e)) from None
+
+
+def read_events(loki_url, begin, end):
+    """The events from `begin` up to `end` as a list of (time, fields). An event can be in it twice."""
+    events = []
+    while True:
+        query = urllib.parse.urlencode({"query": EVENTS, "start": begin, "end": end, "limit": PAGE,
+                                        "direction": "forward"})
+        answer = loki_get(f"{loki_url}/loki/api/v1/query_range?{query}")
+        try:
+            page = [(int(value[0]), stream["stream"]) for stream in answer["data"]["result"]
+                    for value in stream["values"]]
+        except (TypeError, KeyError, IndexError, ValueError):
+            raise ReadError("the answer is not a list of streams") from None
+        events += page
+        if len(page) < PAGE:
+            return events
+        # The next page starts at the last time of this one, as more events may have that same time.
+        last = max(t for t, _ in page)
+        begin = last if last > begin else last + 1
+
+
+def render_active(active):
+    """The Prometheus text of the active seconds. `run` is the start of this process: after a restart the
+    counter is a new series, so its first value is new time and never less than an old one."""
+    name = "agk_claude_active_seconds_total"
+    lines = [f"# HELP {name} Active seconds of Claude Code: the union of its model requests and tool calls.",
+             f"# TYPE {name} counter"]
+    lines += [_series(name, {"agk_project": project, "role": role, "run": active.start // SECOND},
+                      repr(round(seconds, 3)))
+              for (project, role), seconds in sorted(active.seconds().items())]
+    return "\n".join(lines) + "\n"
+
+
 # --- the full read and the text format --------------------------------------------------------
 
 def read_projects_file(directory):
@@ -347,12 +489,18 @@ def render(facts, success_time):
 # --- the server -------------------------------------------------------------------------------
 
 class Facts:
-    """The newest metrics text, refreshed by `refresh`. A failing read keeps the previous text."""
+    """The newest metrics text: the facts, refreshed by `refresh`, and the active seconds, refreshed by
+    `refresh_active`. A failing read keeps the previous text of its part."""
 
-    def __init__(self, directory=None):
+    def __init__(self, directory=None, loki_url=None, start=None):
         self.directory = directory
         self.text = ""
         self.lock = threading.Lock()
+        self.loki_url = loki_url or default_loki_url()
+        self.active = ActiveTime(time.time_ns() if start is None else start)
+        self.active_text = ""
+        self.active_read = None  # the time of the last read of Loki that worked
+        self.active_error = False
 
     def refresh(self):
         try:
@@ -365,9 +513,30 @@ class Facts:
             self.text = text
         return True
 
+    def refresh_active(self, now=None):
+        now = time.time_ns() if now is None else now
+        begin = self.active.floor
+        if self.active_read is not None:
+            begin = max(begin, self.active_read - READ_OVERLAP)
+        try:
+            self.active.add(read_events(self.loki_url, begin, now), now)
+            text = render_active(self.active)
+        except Exception as e:  # any error: keep the previous seconds, log it once, go on
+            if not self.active_error:
+                log(f"active time: read of Loki failed, previous seconds kept: {e}")
+            self.active_error = True
+            return False
+        if self.active_error:
+            log("active time: Loki answers again")
+        self.active_error = False
+        self.active_read = now
+        with self.lock:
+            self.active_text = text
+        return True
+
     def body(self):
         with self.lock:
-            return self.text
+            return self.text + self.active_text
 
 
 def make_server(facts, port, host=HOST):
@@ -392,17 +561,18 @@ def make_server(facts, port, host=HOST):
     return server
 
 
-def refresh_loop(facts, interval, stop):
+def refresh_loop(refresh, interval, stop):
     while not stop.is_set():
-        facts.refresh()
+        refresh()
         stop.wait(interval)
 
 
-def serve(port, interval, directory=None, host=HOST):
-    facts = Facts(directory)
+def serve(port, interval, directory=None, host=HOST, loki_url=None):
+    facts = Facts(directory, loki_url)
     server = make_server(facts, port, host)
     stop = threading.Event()
-    threading.Thread(target=refresh_loop, args=(facts, interval, stop), daemon=True).start()
+    for refresh, wait in ((facts.refresh, interval), (facts.refresh_active, ACTIVE_INTERVAL)):
+        threading.Thread(target=refresh_loop, args=(refresh, wait, stop), daemon=True).start()
     log(f"serving http://{host}:{server.server_address[1]}/metrics every {interval:g} s")
     try:
         server.serve_forever()
@@ -419,13 +589,14 @@ def main(argv=None):
     ap.add_argument("--host", default=HOST, help="listen address (default 127.0.0.1); never 0.0.0.0 or a public address")
     ap.add_argument("--port", type=int, default=int(os.environ.get("AGK_FACTS_PORT") or DEFAULT_PORT))
     ap.add_argument("--interval", type=float, default=DEFAULT_INTERVAL)
+    ap.add_argument("--loki", default=default_loki_url(), help="address of Loki, only read (default http://127.0.0.1:<AGK_LOKI_PORT>)")
     args = ap.parse_args(argv)
     try:
         host = check_host(args.host)
     except HostRefused as e:
         log(f"refused: {e}")
         return 2
-    return serve(args.port, args.interval, host=host)
+    return serve(args.port, args.interval, host=host, loki_url=args.loki.rstrip("/"))
 
 
 if __name__ == "__main__":

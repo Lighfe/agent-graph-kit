@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "plugin" / "skills" / "monitor" / "otel" / "rules"
+FACTS_PY = RULES.parents[1] / "facts.py"
 NAMES = ["agk:tokens:1m", "agk:active_seconds:1m"]
 
 
@@ -51,3 +52,25 @@ def test_promtool_case_uses_the_sum_of_the_runaway_issue_alert():
     expr = 'sum by (agk_project, issue) (sum_over_time(agk:tokens:1m{issue!=""}[365d]))'
     assert expr in (RULES / "agk_test.yaml").read_text()
     assert expr in alerts.read_text(encoding="utf-8").replace('\\"', '"')
+
+
+def test_active_seconds_rule_reads_the_counter_of_facts():
+    # Issue #333: the counter claude_code.active_time.total names no role and stops after the first minutes.
+    text = (RULES / "agk.yml").read_text()
+    rule = text[text.index("- record: agk:active_seconds:1m"):]
+    counter = "agk_claude_active_seconds_total"
+    term = f"((({counter} - last_over_time({counter}[7d] offset 1m)) >= 0) or {counter})"
+    assert rule.count(term) == 2  # with and without a marker
+    assert counter not in rule.replace(term, "")
+    assert "# TYPE {name} counter" in FACTS_PY.read_text() and f'"{counter}"' in FACTS_PY.read_text()
+    for name in ("agk.yml", "agk_test.yaml"):
+        assert "claude_code_active_time_seconds_total" not in (RULES / name).read_text()
+
+
+def test_promtool_cases_of_the_active_seconds():
+    text = (RULES / "agk_test.yaml").read_text()
+    for case in ("active_subagent_with_marker", "active_orchestrator_next_to_a_subagent",
+                 "active_no_marker_keeps_data", "active_long_tool_call_in_full", "active_restart_with_a_new_run",
+                 "active_restart_with_a_new_run_and_a_higher_value", "active_restart_in_the_same_series",
+                 "active_pause_without_restart", "active_codex_next_to_claude"):
+        assert f"  - name: {case}\n" in text, case

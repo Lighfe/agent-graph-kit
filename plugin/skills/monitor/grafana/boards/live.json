@@ -101,7 +101,7 @@
             "uid": "agk-prometheus"
           },
           "refId": "C",
-          "expr": "sum(sum_over_time(agk:active_seconds:1m{agk_project=\"$project\"}[$__range]) * on (agk_project, stage, issue, launch) group_left () agk_marker{agk_project=\"$project\"})",
+          "expr": "sum(sum_over_time(agk:active_seconds:1m{agk_project=\"$project\"}[$__range]) * on (agk_project, stage, issue, role, launch) agk_marker{agk_project=\"$project\"})",
           "instant": true,
           "range": false,
           "editorMode": "code",
@@ -1920,7 +1920,7 @@
                 "uid": "agk-prometheus"
               },
               "refId": "A",
-              "expr": "sum(increase(claude_code_active_time_seconds_total{agk_project=\"$project\",type=\"cli\"}[1h]))",
+              "expr": "sum(sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",role!=\"qa-codex\"}[1h]))",
               "instant": false,
               "range": true,
               "editorMode": "code",

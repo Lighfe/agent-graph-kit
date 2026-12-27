@@ -329,6 +329,24 @@ def test_now_panel_fields():
     assert age["expr"] == "(time() - agk_facts_last_success_seconds) > 120"
 
 
+def test_active_time_panels_read_the_recorded_seconds():
+    # Issue #333: no board reads the old counter of Claude Code, which names no role
+    for path in (LIVE, HISTORY):
+        assert "claude_code_active_time" not in path.read_text(encoding="utf-8")
+    for load, titles in ((board, ("Now", "Active time per issue, by role", "Timeline", "Launches of this stage",
+                                  "Active time per hour, Claude and Codex")),
+                         (history, ("Active time per stage, by role", "Launches of the issue"))):
+        exprs = {title: "" for title in titles}
+        for title, t in queries(load(), "prometheus"):
+            if title in exprs:
+                exprs[title] += t["expr"]
+        for title, expr in exprs.items():
+            assert "agk:active_seconds:1m" in expr, title
+    now = next(t for title, t in queries(board()) if title == "Now" and t.get("legendFormat") == "active time")
+    # the seconds of the role in work only, not those of the orchestrator next to it
+    assert "* on (agk_project, stage, issue, role, launch) agk_marker" in now["expr"]
+
+
 @BOARDS
 def test_builtin_panels_only(load):
     b = load()

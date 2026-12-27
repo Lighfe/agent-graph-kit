@@ -4,6 +4,8 @@
 # value of the minute at 1m), so the delta of the minute is exact. The rules are evaluated at 1m.
 # The cases with restart or pause in the name (issue #343) have one sample per minute (_ is a missing
 # sample). They are evaluated at 20m and look at every sample that the rule recorded until then.
+# The active seconds of Claude come from the counter of facts.py (issue #333); its label run is another one
+# after a restart of facts.py.
 #   docker run --rm -v "$PWD":/r --entrypoint promtool prom/prometheus:v3.15.0 test rules /r/agk_test.yaml
 rule_files:
   - agk.yml
@@ -25,12 +27,26 @@ tests:
           - labels: 'agk:tokens:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="cache_read", model="m"}'
             value: 1000
 
-  - name: orchestrator_time_not_twice
+  - name: active_subagent_with_marker
     interval: 1m
     input_series:
-      - series: 'claude_code_active_time_seconds_total{agk_project="p", type="cli", query_source="main"}'
-        values: '0 60'
-      - series: 'claude_code_active_time_seconds_total{agk_project="p", type="cli", query_source="subagent", agent_name="software-engineer"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '0 50'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1 1'
+    promql_expr_test:
+      - expr: 'agk:active_seconds:1m'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 50
+
+  - name: active_orchestrator_next_to_a_subagent
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="orchestrator", run="1"}'
+        values: '0 10'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
         values: '0 50'
       - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
         values: '1 1'
@@ -87,13 +103,13 @@ tests:
           - labels: 'agk:tokens:1m{agk_project="p", role="pm", kind="input", model="m"}'
             value: 70
 
-  - name: orchestrator_alone_and_cap
+  - name: active_no_marker_keeps_data
     interval: 1m
     input_series:
-      - series: 'claude_code_active_time_seconds_total{agk_project="p", type="cli", query_source="main"}'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="orchestrator", run="1"}'
         values: '0 40'
-      - series: 'claude_code_active_time_seconds_total{agk_project="q", type="cli", query_source="subagent", agent_name="qa-engineer"}'
-        values: '0 90'
+      - series: 'agk_claude_active_seconds_total{agk_project="q", role="qa-claude", run="1"}'
+        values: '0 30'
     promql_expr_test:
       - expr: 'agk:active_seconds:1m'
         eval_time: 1m
@@ -101,6 +117,156 @@ tests:
           - labels: 'agk:active_seconds:1m{agk_project="p", role="orchestrator"}'
             value: 40
           - labels: 'agk:active_seconds:1m{agk_project="q", role="qa-claude"}'
+            value: 30
+
+  # a tool call of 180 s is known only at its end: 180 s in one minute, no limit of 60 s
+  - name: active_long_tool_call_in_full
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '0 180'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1 1'
+    promql_expr_test:
+      - expr: 'agk:active_seconds:1m'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 180
+
+  # the first value counts in full; a minute with no new seconds gets no sample
+  - name: active_first_value_and_quiet_minutes
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '_ 30 30 30 45 45x15'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 45
+      - expr: 'count_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 2
+
+  # a restart of facts.py: 400 of the first process and 80 of the second
+  - name: active_restart_with_a_new_run
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '100 400 _x18'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="2"}'
+        values: '_x2 50 80 80x16'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 480
+      - expr: 'min_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 30
+
+  - name: active_restart_with_a_new_run_and_a_higher_value
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '100 400 _x18'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="2"}'
+        values: '_x2 900 950 950x16'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 1350
+      - expr: 'min_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 50
+
+  - name: active_restart_in_the_same_series
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '100 400 50 80 80x16'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 480
+      - expr: 'min_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 30
+
+  # facts.py goes on after 10 minutes without a sample (a suspended machine): nothing counts twice
+  - name: active_pause_without_restart
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '100 400 _x9 430 430x8'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:active_seconds:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 430
+
+  - name: active_codex_next_to_claude
+    interval: 1m
+    input_series:
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="orchestrator", run="1"}'
+        values: '0 20'
+      - series: 'agk_claude_active_seconds_total{agk_project="p", role="engineer", run="1"}'
+        values: '0 90'
+      - series: 'codex_api_request_duration_ms_milliseconds_sum{agk_project="p"}'
+        values: '0 30000'
+      - series: 'codex_tool_call_duration_ms_milliseconds_sum{agk_project="p"}'
+        values: '0 12000'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1 1'
+    promql_expr_test:
+      - expr: 'agk:active_seconds:1m'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+            value: 90
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="orchestrator", launch="l1"}'
+            value: 20
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1"}'
+            value: 42
+
+  - name: active_codex_at_most_60
+    interval: 1m
+    input_series:
+      - series: 'codex_api_request_duration_ms_sum{agk_project="p"}'
+        values: '0 70000'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1 1'
+    promql_expr_test:
+      - expr: 'agk:active_seconds:1m'
+        eval_time: 1m
+        exp_samples:
+          - labels: 'agk:active_seconds:1m{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1"}'
             value: 60
 
   - name: tokens_restart_lower_value_after_pause
