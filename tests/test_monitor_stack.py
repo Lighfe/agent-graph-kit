@@ -321,3 +321,51 @@ def test_collector_no_prompt_attributes():
     # the guard runs before the export and after the project filter
     procs = cfg["service"]["pipelines"]["logs"]["processors"]
     assert procs.index("filter/agk_projects") < procs.index("transform/no_prompts") < procs.index("batch")
+
+
+# Account data of the user that Claude Code and Codex add to their OTel data (issue #337).
+ACCOUNT_ATTRIBUTES = ["user.email", "user.id", "user.account_uuid", "user.account_id", "organization.id"]
+
+
+def storage_pipelines(cfg):
+    """The pipelines whose data Prometheus or Loki store."""
+    return {name: pipe for name, pipe in cfg["service"]["pipelines"].items()
+            if any(re.search("prometheus|loki", exporter) for exporter in pipe["exporters"])}
+
+
+def test_collector_deletes_account_data():
+    cfg = collector()
+    pipes = storage_pipelines(cfg)
+    assert sorted(pipes) == ["logs", "metrics"]
+    guard = cfg["processors"]["transform/no_account_data"]
+    for signal, key, record in (("metrics", "metric_statements", "datapoint"), ("logs", "log_statements", "log")):
+        assert "transform/no_account_data" in pipes[signal]["processors"], signal
+        blocks = {block["context"]: block for block in guard[key]}
+        assert sorted(blocks) == sorted(["resource", record]), signal
+        for level, block in blocks.items():
+            # nothing but the context and the deletes: a condition could let some data through
+            assert sorted(block) == ["context", "statements"], (signal, level)
+            expected = [f'delete_key(attributes, "{name}")' for name in ACCOUNT_ATTRIBUTES]
+            assert sorted(block["statements"]) == sorted(expected), (signal, level)
+
+
+def test_collector_deletes_account_data_after_the_filter_and_before_batch():
+    pipes = storage_pipelines(collector())
+    for signal, pipe in pipes.items():
+        procs = pipe["processors"]
+        assert procs.count("transform/no_account_data") == 1, signal
+        at = procs.index("transform/no_account_data")
+        assert procs.index("filter/agk_projects") < at < procs.index("batch"), signal
+    # the running sums are made without the account data, so it is not part of a series
+    procs = pipes["metrics"]["processors"]
+    assert procs.index("transform/no_account_data") < procs.index("delta_to_cumulative")
+
+
+def test_boards_alerts_and_rules_read_no_account_data():
+    files = [path for path in sorted(GRAFANA.rglob("*")) if path.is_file()]
+    names = {path.name for path in files}
+    assert {"live.json", "history.json", "agk-alerts.yaml"} <= names
+    pattern = re.compile("|".join(re.escape(name).replace(r"\.", "[._]") for name in ACCOUNT_ATTRIBUTES))
+    assert pattern.search("user.email") and pattern.search("organization_id")
+    for path in [*files, OTEL / "rules" / "agk.yml"]:
+        assert not pattern.search(path.read_text(encoding="utf-8")), path

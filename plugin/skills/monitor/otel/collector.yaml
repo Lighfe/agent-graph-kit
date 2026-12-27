@@ -47,6 +47,41 @@ processors:
           - delete_key(attributes, "output_text")
           - delete_key(attributes, "assistant_message")
           - delete_key(attributes, "last_assistant_message")
+  # Issue #337: no personal account data in the storage. Claude Code and Codex add it to their data, on the
+  # resource or on the single record, so both levels are cleaned. session.id stays: it keeps the series of
+  # two sessions apart.
+  transform/no_account_data:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - delete_key(attributes, "user.email")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "user.account_uuid")
+          - delete_key(attributes, "user.account_id")
+          - delete_key(attributes, "organization.id")
+      - context: datapoint
+        statements:
+          - delete_key(attributes, "user.email")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "user.account_uuid")
+          - delete_key(attributes, "user.account_id")
+          - delete_key(attributes, "organization.id")
+    log_statements:
+      - context: resource
+        statements:
+          - delete_key(attributes, "user.email")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "user.account_uuid")
+          - delete_key(attributes, "user.account_id")
+          - delete_key(attributes, "organization.id")
+      - context: log
+        statements:
+          - delete_key(attributes, "user.email")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "user.account_uuid")
+          - delete_key(attributes, "user.account_id")
+          - delete_key(attributes, "organization.id")
   # Claude Code sends delta counters; Prometheus stores cumulative ones.
   delta_to_cumulative:
   batch:
@@ -68,6 +103,7 @@ service:
         - memory_limiter
         - resource/agk_project_header
         - filter/agk_projects
+        - transform/no_account_data
         - delta_to_cumulative
         - batch
       exporters:
@@ -80,6 +116,7 @@ service:
         - resource/agk_project_header
         - filter/agk_projects
         - transform/no_prompts
+        - transform/no_account_data
         - batch
       exporters:
         - otlp_http/loki
