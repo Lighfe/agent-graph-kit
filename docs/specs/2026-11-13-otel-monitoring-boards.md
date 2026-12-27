@@ -78,6 +78,7 @@ Rules for the marker:
 - It is written by kit code that already runs at the launch of a subagent or of `scripts/qa-codex`, or derived from the launch receipts (`## Launch: <role> (attempt <n>)`) on GitHub. The builder picks one way and says why
 - O2: a failing marker write never blocks or changes the launch. Data without a marker is shown as "no issue", never dropped
 - O4: no role file changes for it
+- Late data (issue #335): tokens and Codex seconds that arrive when the marker already names another role go to the newest marker of their own role in the last 5 minutes; without one, to the marker of the minute. No token is lost or counted twice
 
 ### Typical values (a hint, not a focus)
 
@@ -114,12 +115,12 @@ Both boards have the filters project and stage. Refresh at most every 30 s. Ever
 
 From top to bottom:
 
-1. **Now** (a stat or text panel, one line): the role and issue of the subagent that works now, its return number, its active time, its tokens, the time since its last step, and its last tool with target. When only the orchestrator works: "orchestrator" and its last tool
+1. **Now** (a stat or text panel, one line): the role and issue of the subagent that works now, its return number, its active time, its tokens, the time since its last step, and its last tool with target (tiles "last tool" and "target"). Return, active time and tokens are those of the launch in "Launches of this stage". The target is the file path (`Read`, `Write`, `Edit`) or the command (`Bash`), one line, at most 100 characters, with e-mail addresses masked. When only the orchestrator works: "orchestrator", its last tool and its own tokens and time, no return number
 2. **Tokens per issue, by role** (bar chart, stacked): x axis the issues of the stage in execution order (issue number and short title), y axis tokens. One stack segment per role, in the role colours. The hover shows each segment and the total; a total label on top of the bar only where the built-in bar chart can show it (M7). Issues not started yet show as empty slots. Typical issue as dashed line
 3. **Active time per issue, by role** (bar chart, stacked): the same layout with active time
 4. **Timeline** (state timeline): one row for the orchestrator on top, then one row per issue in execution order, x axis the clock time of the stage, with a "now" mark. A block per launch in the role colour. A return (the engineer again after a QA FAIL) keeps the role colour and shows the text "↺" in the block (built-in value mapping). Hover on a block: issue, role, return number, active time, tokens
 5. **Plan usage limit** (bar gauges, small): one per account and window (Claude 5 h, Claude week, Codex 5 h, Codex week) where a source exists; else one line "no source". The source stays as decided in Stage 20 (`docs/research/usage-limit-source.md`)
-6. **Launches of this stage** (table, newest first): columns in this order: issue, role, tokens, active time, return, model, start (time only). Each column only as wide as its content, no line wrap, no empty space between columns. A running launch has a teal dot before the role. Tokens and active time cells are highlighted as in "Typical values"
+6. **Launches of this stage** (table, newest first): columns in this order: issue, role, tokens, active time, return, model, start (time only). Each column only as wide as its content, no line wrap, no empty space between columns. A running launch has a teal dot before the role. Tokens and active time cells are highlighted as in "Typical values". One row per launch: only data whose role fits the launch name (`pm-<n>`, `engineer-<n>`, `qa-<n>` for both QA roles), always with issue, role and return; the 75th percentile uses only such rows
 7. **Telemetry** (a row, collapsed by default), time-series panels over the chosen time range:
    - token rate by kind (stacked, kind colours)
    - active time per hour, Claude and Codex
