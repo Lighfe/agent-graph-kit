@@ -4,9 +4,13 @@ The QA sandbox has no Docker. The checks that need it were run by the engineer a
 file and does not repeat them.
 
 - Checked commit: `883172c` (boards, promtool cases, docs)
+- Second round, after `## QA: FAIL`: the margins of the steps window are 5 minutes on each side since `a63a264` (before:
+  4.5 and 3.5). (a), the "After" part of (d), (e) and the second live run in (f) ran with the boards and rules of `a63a264`; the
+  other parts were not run again, so the first live run in (f) has the old margins.
+  The boards change only in these margins and two descriptions: `git diff fb381ee a63a264 -- plugin/skills/monitor/grafana`
 - Commit before the change: `0cd7816` ("before" below)
 - Date: 2026-12-27. Images: the pinned images of `compose.yaml` (Grafana 13.2.4, Prometheus 3.15.0, Loki 3.7.8)
-- After it, only the description text of two Telemetry panels and docs change: `git diff 883172c HEAD -- plugin/skills/monitor/otel
+- After it, up to `fb381ee`, only the description text of two Telemetry panels and docs change: `git diff 883172c fb381ee -- plugin/skills/monitor/otel
   plugin/skills/monitor/grafana tests` shows only the two lines `description` in `live.json`
 - The Telemetry checks in (b) on the stored data ran on `83a8b73`. The queries of `live.json` are the same in both commits:
   `git diff --stat 83a8b73 883172c -- plugin/skills/monitor/grafana/boards/live.json` prints nothing
@@ -44,7 +48,7 @@ Full output:
 ```
   SUCCESS
 
-<testsuites><testsuite name="/r/agk_test.yaml" tests="31" failures="0" errors="0" skipped="0" timestamp="2026-12-27T20:15:19"><testcase name="tokens_go_to_marker_issue"></testcase><testcase name="active_subagent_with_marker"></testcase><testcase name="active_orchestrator_next_to_a_subagent"></testcase><testcase name="active_seconds_keep_their_launch"></testcase><testcase name="codex_cached_input_split"></testcase><testcase name="stage_level_without_issue"></testcase><testcase name="no_marker_keeps_data"></testcase><testcase name="active_no_marker_keeps_data"></testcase><testcase name="active_long_tool_call_in_full"></testcase><testcase name="active_first_value_and_quiet_minutes"></testcase><testcase name="active_restart_with_a_new_run"></testcase><testcase name="active_restart_with_a_new_run_and_a_higher_value"></testcase><testcase name="active_restart_in_the_same_series"></testcase><testcase name="active_pause_without_restart"></testcase><testcase name="active_codex_next_to_claude"></testcase><testcase name="active_codex_at_most_60"></testcase><testcase name="tokens_restart_lower_value_after_pause"></testcase><testcase name="tokens_restart_higher_value_after_pause"></testcase><testcase name="tokens_short_pause_is_no_restart"></testcase><testcase name="tokens_restart_fall_without_pause"></testcase><testcase name="codex_restart_after_pause"></testcase><testcase name="runaway_issue_sum_after_restarts"></testcase><testcase name="late_engineer_tokens_after_the_marker_changed_to_qa"></testcase><testcase name="late_codex_tokens_and_seconds_after_the_issue_was_closed"></testcase><testcase name="tokens_and_seconds_without_a_recent_marker_of_the_role"></testcase><testcase name="late_tokens_at_most_5_minutes"></testcase><testcase name="late_tokens_go_to_the_newest_of_two_launches"></testcase><testcase name="boards_launches_and_now"></testcase><testcase name="boards_counters_count_the_first_value_and_a_restart"></testcase><testcase name="boards_tokens_per_issue_add_up_to_the_stage"></testcase><testcase name="boards_launch_list_and_window"></testcase></testsuite></testsuites>
+<testsuites><testsuite name="/r/agk_test.yaml" tests="31" failures="0" errors="0" skipped="0" timestamp="2026-12-27T20:33:20"><testcase name="tokens_go_to_marker_issue"></testcase><testcase name="active_subagent_with_marker"></testcase><testcase name="active_orchestrator_next_to_a_subagent"></testcase><testcase name="active_seconds_keep_their_launch"></testcase><testcase name="codex_cached_input_split"></testcase><testcase name="stage_level_without_issue"></testcase><testcase name="no_marker_keeps_data"></testcase><testcase name="active_no_marker_keeps_data"></testcase><testcase name="active_long_tool_call_in_full"></testcase><testcase name="active_first_value_and_quiet_minutes"></testcase><testcase name="active_restart_with_a_new_run"></testcase><testcase name="active_restart_with_a_new_run_and_a_higher_value"></testcase><testcase name="active_restart_in_the_same_series"></testcase><testcase name="active_pause_without_restart"></testcase><testcase name="active_codex_next_to_claude"></testcase><testcase name="active_codex_at_most_60"></testcase><testcase name="tokens_restart_lower_value_after_pause"></testcase><testcase name="tokens_restart_higher_value_after_pause"></testcase><testcase name="tokens_short_pause_is_no_restart"></testcase><testcase name="tokens_restart_fall_without_pause"></testcase><testcase name="codex_restart_after_pause"></testcase><testcase name="runaway_issue_sum_after_restarts"></testcase><testcase name="late_engineer_tokens_after_the_marker_changed_to_qa"></testcase><testcase name="late_codex_tokens_and_seconds_after_the_issue_was_closed"></testcase><testcase name="tokens_and_seconds_without_a_recent_marker_of_the_role"></testcase><testcase name="late_tokens_at_most_5_minutes"></testcase><testcase name="late_tokens_go_to_the_newest_of_two_launches"></testcase><testcase name="boards_launches_and_now"></testcase><testcase name="boards_counters_count_the_first_value_and_a_restart"></testcase><testcase name="boards_tokens_per_issue_add_up_to_the_stage"></testcase><testcase name="boards_launch_list_and_window"></testcase></testsuite></testsuites>
 ```
 
 The three last cases are new and run the queries of the boards (the pytest `test_queries_of_issue_336_have_promtool_cases`
@@ -217,69 +221,76 @@ After, issues 334 and 335:
 
 ```
 issue 334, engineer-1: subagents 1, calls in Loki 79, first 12-27 17:34:17, last 12-27 18:15:27
-  opened, chart: window 12-27 17:31:17 to 12-27 18:17:18 | 180 s before the first call, 111 s after the last | calls 79
-  opened, table: window 12-27 17:31:17 to 12-27 18:17:18 | 180 s before the first call, 111 s after the last | calls 79
-  after a reload, chart: window 12-27 17:31:17 to 12-27 18:17:18 | 180 s before the first call, 111 s after the last | calls 79
-  after a reload, table: window 12-27 17:31:17 to 12-27 18:17:18 | 180 s before the first call, 111 s after the last | calls 79
-  after the refresh button, chart: window 12-27 17:31:14 to 12-27 18:17:15 | 183 s before the first call, 108 s after the last | calls 79
-  after the refresh button, table: window 12-27 17:31:14 to 12-27 18:17:15 | 183 s before the first call, 108 s after the last | calls 79
+  opened, chart: window 12-27 17:30:47 to 12-27 18:18:48 | 210 s before the first call, 201 s after the last | calls 79
+  opened, table: window 12-27 17:30:47 to 12-27 18:18:48 | 210 s before the first call, 201 s after the last | calls 79
+  after a reload, chart: window 12-27 17:30:46 to 12-27 18:18:47 | 211 s before the first call, 200 s after the last | calls 79
+  after a reload, table: window 12-27 17:30:46 to 12-27 18:18:47 | 211 s before the first call, 200 s after the last | calls 79
+  after the refresh button, chart: window 12-27 17:30:45 to 12-27 18:18:46 | 212 s before the first call, 199 s after the last | calls 79
+  after the refresh button, table: window 12-27 17:30:45 to 12-27 18:18:46 | 212 s before the first call, 199 s after the last | calls 79
 issue 335, engineer-1: subagents 1, calls in Loki 33, first 12-27 18:45:27, last 12-27 18:58:31
-  opened, chart: window 12-27 18:42:17 to 12-27 19:01:18 | 189 s before the first call, 167 s after the last | calls 33
-  opened, table: window 12-27 18:42:17 to 12-27 19:01:18 | 189 s before the first call, 167 s after the last | calls 33
-  after a reload, chart: window 12-27 18:42:16 to 12-27 19:01:17 | 191 s before the first call, 166 s after the last | calls 33
-  after a reload, table: window 12-27 18:42:16 to 12-27 19:01:17 | 191 s before the first call, 166 s after the last | calls 33
-  after the refresh button, chart: window 12-27 18:42:15 to 12-27 19:01:16 | 192 s before the first call, 165 s after the last | calls 33
-  after the refresh button, table: window 12-27 18:42:15 to 12-27 19:01:16 | 192 s before the first call, 165 s after the last | calls 33
+  opened, chart: window 12-27 18:41:47 to 12-27 19:02:48 | 219 s before the first call, 257 s after the last | calls 33
+  opened, table: window 12-27 18:41:47 to 12-27 19:02:48 | 219 s before the first call, 257 s after the last | calls 33
+  after a reload, chart: window 12-27 18:41:47 to 12-27 19:02:48 | 219 s before the first call, 257 s after the last | calls 33
+  after a reload, table: window 12-27 18:41:47 to 12-27 19:02:48 | 219 s before the first call, 257 s after the last | calls 33
+  after the refresh button, chart: window 12-27 18:41:44 to 12-27 19:02:45 | 222 s before the first call, 254 s after the last | calls 33
+  after the refresh button, table: window 12-27 18:41:44 to 12-27 19:02:45 | 222 s before the first call, 254 s after the last | calls 33
 ```
 
 Before, the window moved with each reload by the time that went by: Grafana puts the hidden variables into the URL and
-takes the old value from there. They are no longer in the URL, and the refresh button computes them again.
+takes the old value from there. They are no longer in the URL, and the refresh button computes them again. The lines
+show the last answer that each panel got, which is what it shows. On opening and on a reload Grafana asks earlier too, before it
+has the two variables: then for the last 24 hours, with the same calls.
 
-All stored launches (`margins.py`: the first and last call of each subagent against the tokens of its launch, and the
-margins of the window, 4.5 minutes before the first and 3.5 minutes after the last tokens):
+The window goes from 5 minutes before the first to 5 minutes after the last tokens. The promtool case
+`boards_launch_list_and_window` runs the two queries with tokens from 600 s to 1200 s: 2100 and 1200 at 3600 s, so the
+window is 300 s to 1500 s, and calls at 320 s and 1420 s are in it.
+
+All stored launches (`margins.py`: the first and last call of each subagent against the tokens of its launch, and what the
+window leaves before the first and after the last call):
 
 | project | issue | launch | calls | first call before the first tokens | last call after the last tokens | calls outside the window | margin before / after the calls |
 |---|---|---|---|---|---|---|---|
 | Lighfe/agent-graph-kit | 315 | pm-3 | 25 | no tokens under this launch | | | |
-| Lighfe/agent-graph-kit | 315 | engineer-2 | 171 | 51 s | -16 s | 0 | 219 s / 226 s |
-| Lighfe/agent-graph-kit | 325 | pm-1 | 19 | 89 s | -61 s | 0 | 181 s / 271 s |
-| Lighfe/agent-graph-kit | 325 | engineer-1 | 23 | 111 s | 129 s | 0 | 159 s / 81 s |
-| Lighfe/agent-graph-kit | 326 | pm-1 | 28 | 115 s | -64 s | 0 | 155 s / 274 s |
-| Lighfe/agent-graph-kit | 326 | engineer-1 | 84 | 114 s | 4 s | 0 | 156 s / 206 s |
-| Lighfe/agent-graph-kit | 326 | engineer-2 | 84 | 56 s | 6 s | 0 | 214 s / 204 s |
-| Lighfe/agent-graph-kit | 326 | engineer-3 | 39 | 106 s | -48 s | 0 | 164 s / 258 s |
-| Lighfe/agent-graph-kit | 327 | pm-1 | 42 | 105 s | -49 s | 0 | 165 s / 259 s |
-| Lighfe/agent-graph-kit | 327 | engineer-1 | 80 | 99 s | 58 s | 0 | 171 s / 152 s |
-| Lighfe/agent-graph-kit | 327 | engineer-2 | 58 | 105 s | 12805 s | 24 | 165 s / -12595 s |
-| Lighfe/agent-graph-kit | 327 | engineer-4 | 54 | 84 s | -43 s | 0 | 186 s / 253 s |
-| Lighfe/agent-graph-kit | 328 | pm-1 | 21 | 65 s | -30 s | 0 | 205 s / 240 s |
-| Lighfe/agent-graph-kit | 328 | engineer-1 | 67 | 78 s | -44 s | 0 | 192 s / 254 s |
-| Lighfe/agent-graph-kit | 329 | pm-1 | 23 | 108 s | -61 s | 0 | 162 s / 271 s |
-| Lighfe/agent-graph-kit | 329 | engineer-1 | 45 | 110 s | -13 s | 0 | 160 s / 223 s |
-| Lighfe/agent-graph-kit | 329 | engineer-2 | 19 | 75 s | -26 s | 0 | 195 s / 236 s |
-| Lighfe/agent-graph-kit | 327 | pm-2 | 32 | 82 s | -39 s | 0 | 188 s / 249 s |
-| Lighfe/agent-graph-kit | 327 | engineer-5 | 54 | 86 s | -25 s | 0 | 184 s / 235 s |
-| Lighfe/agent-graph-kit | 330 | pm-1 | 49 | 73 s | 6 s | 0 | 197 s / 204 s |
-| Lighfe/agent-graph-kit | 330 | engineer-1 | 78 | 102 s | 192 s | 0 | 168 s / 18 s |
-| Lighfe/agent-graph-kit | 330 | qa-2 | 29 | 59 s | -28 s | 0 | 211 s / 238 s |
-| Lighfe/agent-graph-kit | 331 | pm-1 | 29 | 66 s | -25 s | 0 | 204 s / 235 s |
-| Lighfe/agent-graph-kit | 331 | engineer-1 | 16 | 74 s | -69 s | 0 | 196 s / 279 s |
-| Lighfe/quack-rl | 337 | engineer-1 | 25 | 40 s | 200 s | 0 | 230 s / 10 s |
-| Lighfe/quack-rl | 337 | engineer-2 | 41 | 68 s | 22 s | 0 | 202 s / 188 s |
-| Lighfe/quack-rl | 334 | pm-1 | 46 | 72 s | -9 s | 0 | 198 s / 219 s |
-| Lighfe/quack-rl | 334 | engineer-1 | 78 | 60 s | -20 s | 0 | 210 s / 230 s |
-| Lighfe/quack-rl | 331 | pm-1 | 29 | 46 s | -55 s | 0 | 224 s / 265 s |
-| Lighfe/quack-rl | 331 | engineer-1 | 36 | 105 s | 203 s | 0 | 165 s / 7 s |
-| Lighfe/quack-rl | 332 | pm-1 | 35 | 73 s | 7 s | 0 | 197 s / 203 s |
-| Lighfe/quack-rl | 332 | engineer-1 | 78 | 44 s | -7 s | 0 | 226 s / 217 s |
-| Lighfe/quack-rl | 332 | engineer-2 | 47 | 73 s | 200 s | 0 | 197 s / 10 s |
-| Lighfe/quack-rl | 332 | qa-3 | 41 | 60 s | 22 s | 0 | 210 s / 188 s |
-| Lighfe/quack-rl | 338 | pm-1 | 28 | 83 s | -78 s | 0 | 187 s / 288 s |
-| Lighfe/agent-graph-kit | 333 | engineer-1 | 89 | 38 s | 53 s | 0 | 232 s / 157 s |
-| Lighfe/agent-graph-kit | 333 | engineer-2 | 30 | 49 s | 53 s | 0 | 221 s / 157 s |
-| Lighfe/agent-graph-kit | 333 | engineer-3 | 41 | 76 s | 136 s | 0 | 194 s / 74 s |
-| Lighfe/agent-graph-kit | 334 | engineer-1 | 79 | 87 s | 103 s | 0 | 183 s / 107 s |
-| Lighfe/agent-graph-kit | 335 | engineer-1 | 33 | 77 s | 47 s | 0 | 193 s / 163 s |
+| Lighfe/agent-graph-kit | 315 | engineer-2 | 171 | 51 s | -16 s | 0 | 249 s / 316 s |
+| Lighfe/agent-graph-kit | 325 | pm-1 | 19 | 89 s | -61 s | 0 | 211 s / 361 s |
+| Lighfe/agent-graph-kit | 325 | engineer-1 | 23 | 111 s | 129 s | 0 | 189 s / 171 s |
+| Lighfe/agent-graph-kit | 326 | pm-1 | 28 | 115 s | -64 s | 0 | 185 s / 364 s |
+| Lighfe/agent-graph-kit | 326 | engineer-1 | 84 | 114 s | 4 s | 0 | 186 s / 296 s |
+| Lighfe/agent-graph-kit | 326 | engineer-2 | 84 | 56 s | 6 s | 0 | 244 s / 294 s |
+| Lighfe/agent-graph-kit | 326 | engineer-3 | 39 | 106 s | -48 s | 0 | 194 s / 348 s |
+| Lighfe/agent-graph-kit | 327 | pm-1 | 42 | 105 s | -49 s | 0 | 195 s / 349 s |
+| Lighfe/agent-graph-kit | 327 | engineer-1 | 80 | 99 s | 58 s | 0 | 201 s / 242 s |
+| Lighfe/agent-graph-kit | 327 | engineer-2 | 58 | 105 s | 12805 s | 24 | 195 s / -12505 s |
+| Lighfe/agent-graph-kit | 327 | engineer-4 | 54 | 84 s | -43 s | 0 | 216 s / 343 s |
+| Lighfe/agent-graph-kit | 328 | pm-1 | 21 | 65 s | -30 s | 0 | 235 s / 330 s |
+| Lighfe/agent-graph-kit | 328 | engineer-1 | 67 | 78 s | -44 s | 0 | 222 s / 344 s |
+| Lighfe/agent-graph-kit | 329 | pm-1 | 23 | 108 s | -61 s | 0 | 192 s / 361 s |
+| Lighfe/agent-graph-kit | 329 | engineer-1 | 45 | 110 s | -13 s | 0 | 190 s / 313 s |
+| Lighfe/agent-graph-kit | 329 | engineer-2 | 19 | 75 s | -26 s | 0 | 225 s / 326 s |
+| Lighfe/agent-graph-kit | 327 | pm-2 | 32 | 82 s | -39 s | 0 | 218 s / 339 s |
+| Lighfe/agent-graph-kit | 327 | engineer-5 | 54 | 86 s | -25 s | 0 | 214 s / 325 s |
+| Lighfe/agent-graph-kit | 330 | pm-1 | 49 | 73 s | 6 s | 0 | 227 s / 294 s |
+| Lighfe/agent-graph-kit | 330 | engineer-1 | 78 | 102 s | 192 s | 0 | 198 s / 108 s |
+| Lighfe/agent-graph-kit | 330 | qa-2 | 29 | 59 s | -28 s | 0 | 241 s / 328 s |
+| Lighfe/agent-graph-kit | 331 | pm-1 | 29 | 66 s | -25 s | 0 | 234 s / 325 s |
+| Lighfe/agent-graph-kit | 331 | engineer-1 | 16 | 74 s | -69 s | 0 | 226 s / 369 s |
+| Lighfe/quack-rl | 337 | engineer-1 | 25 | 40 s | 200 s | 0 | 260 s / 100 s |
+| Lighfe/quack-rl | 337 | engineer-2 | 41 | 68 s | 22 s | 0 | 232 s / 278 s |
+| Lighfe/quack-rl | 334 | pm-1 | 46 | 72 s | -9 s | 0 | 228 s / 309 s |
+| Lighfe/quack-rl | 334 | engineer-1 | 78 | 60 s | -20 s | 0 | 240 s / 320 s |
+| Lighfe/quack-rl | 331 | pm-1 | 29 | 46 s | -55 s | 0 | 254 s / 355 s |
+| Lighfe/quack-rl | 331 | engineer-1 | 36 | 105 s | 203 s | 0 | 195 s / 97 s |
+| Lighfe/quack-rl | 332 | pm-1 | 35 | 73 s | 7 s | 0 | 227 s / 293 s |
+| Lighfe/quack-rl | 332 | engineer-1 | 78 | 44 s | -7 s | 0 | 256 s / 307 s |
+| Lighfe/quack-rl | 332 | engineer-2 | 47 | 73 s | 200 s | 0 | 227 s / 100 s |
+| Lighfe/quack-rl | 332 | qa-3 | 41 | 60 s | 22 s | 0 | 240 s / 278 s |
+| Lighfe/quack-rl | 338 | pm-1 | 28 | 83 s | -78 s | 0 | 217 s / 378 s |
+| Lighfe/agent-graph-kit | 333 | engineer-1 | 89 | 38 s | 53 s | 0 | 262 s / 247 s |
+| Lighfe/agent-graph-kit | 333 | engineer-2 | 30 | 49 s | 53 s | 0 | 251 s / 247 s |
+| Lighfe/agent-graph-kit | 333 | engineer-3 | 41 | 76 s | 136 s | 0 | 224 s / 164 s |
+| Lighfe/agent-graph-kit | 334 | engineer-1 | 79 | 87 s | 103 s | 0 | 213 s / 197 s |
+| Lighfe/agent-graph-kit | 335 | engineer-1 | 33 | 77 s | 47 s | 0 | 223 s / 253 s |
+| Lighfe/agent-graph-kit | 336 | engineer-1 | 106 | 62 s | 150 s | 0 | 238 s / 150 s |
 launches with calls outside the window: 1
 
 - The one launch with calls outside the window is an agent that was continued under later receipts. Its later calls were
@@ -292,51 +303,61 @@ The same with the tokens as the rules of today give them (computed again over th
 | project | issue | launch | calls | first call before the first tokens | last call after the last tokens | calls outside the window | margin before / after the calls |
 |---|---|---|---|---|---|---|---|
 | Lighfe/agent-graph-kit | 315 | pm-3 | 25 | no tokens under this launch | | | |
-| Lighfe/agent-graph-kit | 315 | engineer-2 | 171 | 60 s | -85 s | 0 | 210 s / 295 s |
+| Lighfe/agent-graph-kit | 315 | engineer-2 | 171 | 60 s | -85 s | 0 | 240 s / 385 s |
 | Lighfe/agent-graph-kit | 325 | pm-1 | 19 | no tokens under this launch | | | |
-| Lighfe/agent-graph-kit | 325 | engineer-1 | 23 | 240 s | -60 s | 0 | 30 s / 270 s |
-| Lighfe/agent-graph-kit | 326 | pm-1 | 28 | 65 s | -14 s | 0 | 205 s / 224 s |
-| Lighfe/agent-graph-kit | 326 | engineer-1 | 84 | 123 s | -305 s | 0 | 147 s / 515 s |
-| Lighfe/agent-graph-kit | 326 | engineer-2 | 84 | 65 s | -63 s | 0 | 205 s / 273 s |
-| Lighfe/agent-graph-kit | 326 | engineer-3 | 39 | 115 s | -57 s | 0 | 155 s / 267 s |
-| Lighfe/agent-graph-kit | 327 | pm-1 | 42 | 54 s | -58 s | 0 | 216 s / 268 s |
-| Lighfe/agent-graph-kit | 327 | engineer-1 | 80 | 108 s | -11 s | 0 | 162 s / 221 s |
-| Lighfe/agent-graph-kit | 327 | engineer-2 | 58 | 114 s | 436 s | 13 | 156 s / -226 s |
-| Lighfe/agent-graph-kit | 327 | engineer-4 | 54 | 93 s | -52 s | 0 | 177 s / 262 s |
-| Lighfe/agent-graph-kit | 328 | pm-1 | 21 | 75 s | -39 s | 0 | 195 s / 249 s |
-| Lighfe/agent-graph-kit | 328 | engineer-1 | 67 | 27 s | -53 s | 0 | 243 s / 263 s |
-| Lighfe/agent-graph-kit | 329 | pm-1 | 23 | 57 s | -11 s | 0 | 213 s / 221 s |
-| Lighfe/agent-graph-kit | 329 | engineer-1 | 45 | 59 s | -22 s | 0 | 211 s / 232 s |
-| Lighfe/agent-graph-kit | 329 | engineer-2 | 19 | 205 s | -35 s | 0 | 65 s / 245 s |
-| Lighfe/agent-graph-kit | 327 | pm-2 | 32 | 31 s | -48 s | 0 | 239 s / 258 s |
-| Lighfe/agent-graph-kit | 327 | engineer-5 | 54 | 35 s | -34 s | 0 | 235 s / 244 s |
-| Lighfe/agent-graph-kit | 330 | pm-1 | 49 | 82 s | -63 s | 0 | 188 s / 273 s |
-| Lighfe/agent-graph-kit | 330 | engineer-1 | 78 | 51 s | -57 s | 0 | 219 s / 267 s |
-| Lighfe/agent-graph-kit | 330 | qa-2 | 29 | 9 s | -37 s | 0 | 261 s / 247 s |
-| Lighfe/agent-graph-kit | 331 | pm-1 | 29 | 76 s | -34 s | 0 | 194 s / 244 s |
-| Lighfe/agent-graph-kit | 331 | engineer-1 | 16 | 143 s | -18 s | 0 | 127 s / 228 s |
-| Lighfe/quack-rl | 337 | engineer-1 | 25 | 50 s | -49 s | 0 | 220 s / 259 s |
-| Lighfe/quack-rl | 337 | engineer-2 | 41 | 77 s | -47 s | 0 | 193 s / 257 s |
-| Lighfe/quack-rl | 334 | pm-1 | 46 | 81 s | -78 s | 0 | 189 s / 288 s |
-| Lighfe/quack-rl | 334 | engineer-1 | 78 | 69 s | -89 s | 0 | 201 s / 299 s |
-| Lighfe/quack-rl | 331 | pm-1 | 29 | 55 s | -64 s | 0 | 215 s / 274 s |
-| Lighfe/quack-rl | 331 | engineer-1 | 36 | 115 s | -46 s | 0 | 155 s / 256 s |
-| Lighfe/quack-rl | 332 | pm-1 | 35 | 82 s | -62 s | 0 | 188 s / 272 s |
-| Lighfe/quack-rl | 332 | engineer-1 | 78 | 53 s | -77 s | 0 | 217 s / 287 s |
-| Lighfe/quack-rl | 332 | engineer-2 | 47 | 82 s | -49 s | 0 | 188 s / 259 s |
-| Lighfe/quack-rl | 332 | qa-3 | 41 | 69 s | -47 s | 0 | 201 s / 257 s |
-| Lighfe/quack-rl | 338 | pm-1 | 28 | 92 s | -87 s | 0 | 178 s / 297 s |
-| Lighfe/agent-graph-kit | 333 | engineer-1 | 89 | 47 s | 44 s | 0 | 223 s / 166 s |
-| Lighfe/agent-graph-kit | 333 | engineer-2 | 30 | 58 s | 43 s | 0 | 212 s / 167 s |
-| Lighfe/agent-graph-kit | 333 | engineer-3 | 41 | 85 s | 127 s | 0 | 185 s / 83 s |
-| Lighfe/agent-graph-kit | 334 | engineer-1 | 79 | 96 s | 94 s | 0 | 174 s / 116 s |
-| Lighfe/agent-graph-kit | 335 | engineer-1 | 33 | 86 s | 38 s | 0 | 184 s / 172 s |
+| Lighfe/agent-graph-kit | 325 | engineer-1 | 23 | 240 s | -60 s | 0 | 60 s / 360 s |
+| Lighfe/agent-graph-kit | 326 | pm-1 | 28 | 65 s | -14 s | 0 | 235 s / 314 s |
+| Lighfe/agent-graph-kit | 326 | engineer-1 | 84 | 123 s | -305 s | 0 | 177 s / 605 s |
+| Lighfe/agent-graph-kit | 326 | engineer-2 | 84 | 65 s | -63 s | 0 | 235 s / 363 s |
+| Lighfe/agent-graph-kit | 326 | engineer-3 | 39 | 115 s | -57 s | 0 | 185 s / 357 s |
+| Lighfe/agent-graph-kit | 327 | pm-1 | 42 | 54 s | -58 s | 0 | 246 s / 358 s |
+| Lighfe/agent-graph-kit | 327 | engineer-1 | 80 | 108 s | -11 s | 0 | 192 s / 311 s |
+| Lighfe/agent-graph-kit | 327 | engineer-2 | 58 | 114 s | 436 s | 11 | 186 s / -136 s |
+| Lighfe/agent-graph-kit | 327 | engineer-4 | 54 | 93 s | -52 s | 0 | 207 s / 352 s |
+| Lighfe/agent-graph-kit | 328 | pm-1 | 21 | 75 s | -39 s | 0 | 225 s / 339 s |
+| Lighfe/agent-graph-kit | 328 | engineer-1 | 67 | 27 s | -53 s | 0 | 273 s / 353 s |
+| Lighfe/agent-graph-kit | 329 | pm-1 | 23 | 57 s | -11 s | 0 | 243 s / 311 s |
+| Lighfe/agent-graph-kit | 329 | engineer-1 | 45 | 59 s | -22 s | 0 | 241 s / 322 s |
+| Lighfe/agent-graph-kit | 329 | engineer-2 | 19 | 205 s | -35 s | 0 | 95 s / 335 s |
+| Lighfe/agent-graph-kit | 327 | pm-2 | 32 | 31 s | -48 s | 0 | 269 s / 348 s |
+| Lighfe/agent-graph-kit | 327 | engineer-5 | 54 | 35 s | -34 s | 0 | 265 s / 334 s |
+| Lighfe/agent-graph-kit | 330 | pm-1 | 49 | 82 s | -63 s | 0 | 218 s / 363 s |
+| Lighfe/agent-graph-kit | 330 | engineer-1 | 78 | 51 s | -57 s | 0 | 249 s / 357 s |
+| Lighfe/agent-graph-kit | 330 | qa-2 | 29 | 9 s | -37 s | 0 | 291 s / 337 s |
+| Lighfe/agent-graph-kit | 331 | pm-1 | 29 | 76 s | -34 s | 0 | 224 s / 334 s |
+| Lighfe/agent-graph-kit | 331 | engineer-1 | 16 | 143 s | -18 s | 0 | 157 s / 318 s |
+| Lighfe/quack-rl | 337 | engineer-1 | 25 | 50 s | -49 s | 0 | 250 s / 349 s |
+| Lighfe/quack-rl | 337 | engineer-2 | 41 | 77 s | -47 s | 0 | 223 s / 347 s |
+| Lighfe/quack-rl | 334 | pm-1 | 46 | 81 s | -78 s | 0 | 219 s / 378 s |
+| Lighfe/quack-rl | 334 | engineer-1 | 78 | 69 s | -89 s | 0 | 231 s / 389 s |
+| Lighfe/quack-rl | 331 | pm-1 | 29 | 55 s | -64 s | 0 | 245 s / 364 s |
+| Lighfe/quack-rl | 331 | engineer-1 | 36 | 115 s | -46 s | 0 | 185 s / 346 s |
+| Lighfe/quack-rl | 332 | pm-1 | 35 | 82 s | -62 s | 0 | 218 s / 362 s |
+| Lighfe/quack-rl | 332 | engineer-1 | 78 | 53 s | -77 s | 0 | 247 s / 377 s |
+| Lighfe/quack-rl | 332 | engineer-2 | 47 | 82 s | -49 s | 0 | 218 s / 349 s |
+| Lighfe/quack-rl | 332 | qa-3 | 41 | 69 s | -47 s | 0 | 231 s / 347 s |
+| Lighfe/quack-rl | 338 | pm-1 | 28 | 92 s | -87 s | 0 | 208 s / 387 s |
+| Lighfe/agent-graph-kit | 333 | engineer-1 | 89 | 47 s | 44 s | 0 | 253 s / 256 s |
+| Lighfe/agent-graph-kit | 333 | engineer-2 | 30 | 58 s | 43 s | 0 | 242 s / 257 s |
+| Lighfe/agent-graph-kit | 333 | engineer-3 | 41 | 85 s | 127 s | 0 | 215 s / 173 s |
+| Lighfe/agent-graph-kit | 334 | engineer-1 | 79 | 96 s | 94 s | 0 | 204 s / 206 s |
+| Lighfe/agent-graph-kit | 335 | engineer-1 | 33 | 86 s | 38 s | 0 | 214 s / 262 s |
+| Lighfe/agent-graph-kit | 336 | engineer-1 | 106 | 71 s | 141 s | 0 | 229 s / 159 s |
 launches with calls outside the window: 1
 
-Here the last tokens come after the last call, and the first call is up to 240 s before the first tokens, when these
-were recorded before the marker of the launch. In issue 326, `engineer-1`, the margin after the last call is more than 5
-minutes: the first tokens of `engineer-2` came before its marker and went to the newest launch of the role, which is the
-rule of issue #335. The margin to the last tokens of the launch is 3.5 minutes there too.
+In issue 326, `engineer-1`, the last tokens are late: the first tokens of `engineer-2` came before its marker and went to
+the newest launch of the role, which is the rule of issue #335.
+
+Why calls can be before the first or after the last tokens:
+
+- Before: the first tokens can be recorded before the marker of the launch, so they do not count for it. The next ones
+  come after the next model request. The largest distance is 240 s
+- After: a launch ends with a model request, whose tokens are recorded after all its calls. The last call comes after the last
+  tokens when that request was not recorded for the launch. Looked at one by one: in issue 334, `engineer-1` (103 s), and issue 336,
+  `engineer-1` (150 s), the token counter has no sample after the last requests, and the stored data end there, as the stack was stopped
+- Limit: the window has no call that is more than 5 minutes away from these tokens. That needs a call of about 4 minutes or
+  more right after tokens without the launch, or a stack that is stopped before the tokens after a long call. No stored
+  launch has it. `SKILL.md`, the two panel descriptions and the spec say the limit
 
 ## (e) The issue bars add up to the stage total
 
@@ -347,17 +368,17 @@ segments of all bars:
 ```
 324 list [] table []
 315 list ['engineer-2', 'pm-4', 'qa-1'] table ['engineer-2', 'pm-4', 'qa-1']
-    engineer-2 3745185 1801 from 1794652214
-    pm-4 3746565 481 from 1794652154
-    qa-1 3744885 481 from 1794653834
+    engineer-2 3745095 1921 from 1794652184
+    pm-4 3746475 601 from 1794652124
+    qa-1 3744795 601 from 1794653804
 333 list ['engineer-1', 'engineer-2', 'engineer-3'] table ['engineer-1', 'engineer-2', 'engineer-3']
-    engineer-1 13485 2821 from 1798382894
-    engineer-2 10665 2521 from 1798386014
-    engineer-3 7545 2401 from 1798389254
+    engineer-1 13395 2941 from 1798382864
+    engineer-2 10575 2641 from 1798385984
+    engineer-3 7455 2521 from 1798389224
 334 list ['engineer-1'] table ['engineer-1']
-    engineer-1 3765 2761 from 1798392674
+    engineer-1 3675 2881 from 1798392644
 335 list ['engineer-1'] table ['engineer-1']
-    engineer-1 1125 1141 from 1798396934
+    engineer-1 1035 1261 from 1798396904
 (empty) list [] table []
 308 panel 1 ['25.224148'] bars 25.224148 segments 25.224148 [('08 · 315 · Monitoring ', 11.329034), ('10 · 324 · Monitor: Cl', 0.311019), ('no issue (stage work)', 13.584095)] pending 8
 332 panel 1 ['9.322985'] bars 9.322985000000001 segments 9.322985 [('01 · 325 · Setup: chec', 1.320475), ('02 · 326 · Release cha', 10.121736), ('03 · 327 · Monitor: al', -5.772473), ('04 · 328 · Tests: mark', -1.814862), ('05 · 329 · Docs: Lovab', 2.938777), ('06 · 330 · README: pur', 5.447085), ('07 · 331 · README: new', -3.351725), ('no issue (stage work)', 0.433972)] pending 0
@@ -393,6 +414,19 @@ issue 336, engineer-1: subagents 1, calls in Loki 91, first 12-27 19:20:42, last
 ```
 
 A launch in work has a window that ends now. More calls than counted before are calls made while the script ran.
+
+The second engineer launch, with the margins of 5 minutes (the stack was down before and started at 20:25 UTC, during the launch;
+the calls before that are not recorded):
+
+```
+issue 336, engineer-2: subagents 1, calls in Loki 17, first 12-27 20:25:45, last 12-27 20:31:34
+  opened, chart: window 12-27 20:21:47 to 12-27 20:31:51 | 238 s before the first call, 18 s after the last | calls 18
+  opened, table: window 12-27 20:21:47 to 12-27 20:31:51 | 238 s before the first call, 18 s after the last | calls 18
+  after a reload, chart: window 12-27 20:21:48 to 12-27 20:32:27 | 238 s before the first call, 53 s after the last | calls 18
+  after a reload, table: window 12-27 20:21:48 to 12-27 20:32:27 | 238 s before the first call, 53 s after the last | calls 18
+  after the refresh button, chart: window 12-27 20:21:46 to 12-27 20:32:59 | 239 s before the first call, 85 s after the last | calls 18
+  after the refresh button, table: window 12-27 20:21:46 to 12-27 20:32:59 | 239 s before the first call, 85 s after the last | calls 18
+```
 
 The Telemetry panels of the live board over the last hour:
 
@@ -441,16 +475,17 @@ docker run -d --name agk336-loki --network agk336 --network-alias loki -p 127.0.
 # two Grafanas: port 13001 with <boards> = <tmp>/old-boards, port 13000 with <boards> = <skill>/grafana/boards
 docker run -d --network agk336 -p 127.0.0.1:<port>:3000 -e GF_SECURITY_ADMIN_PASSWORD=replay -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_PLUGINS_PREINSTALL_AUTO_UPDATE=false -e AGK_PROMETHEUS_URL=http://prometheus:9090 -e AGK_LOKI_URL=http://loki:3100 -v <skill>/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro -v <skill>/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro -v <boards>:/var/lib/agk-boards:ro grafana/grafana:13.2.4
 # the rules of today over the stored counters, on port 19092 with the same Prometheus options
-docker run --rm --user 0 --network agk336 -v <skill>/otel/rules/agk.yml:/r/agk.yml:ro -v agk336-new:/out --entrypoint promtool prom/prometheus:v3.15.0 tsdb create-blocks-from rules --start 1794576000 --end 1798399200 --url http://agk336-prom:9090 --output-dir /out --eval-interval 60s /r/agk.yml
+docker run --rm --user 0 --network agk336 -v <skill>/otel/rules/agk.yml:/r/agk.yml:ro -v agk336-new:/out --entrypoint promtool prom/prometheus:v3.15.0 tsdb create-blocks-from rules --start 1794576000 --end 1798402800 --url http://agk336-prom:9090 --output-dir /out --eval-interval 60s /r/agk.yml
 P=Lighfe/agent-graph-kit
 python3 show.py http://127.0.0.1:19090 http://127.0.0.1:13100 1798399200 <skill>/grafana/boards
 # for each <from> <to>: 1794528000 1795132800, 1797800000 1798404800, 1794528000 1797120000, 1794528000 1798416000, 1767000000 1798416000
 uv run --with playwright python telemetry.py http://127.0.0.1:<port> replay http://127.0.0.1:19090 http://127.0.0.1:13100 $P <from> <to>
 uv run --with playwright python clicks.py http://127.0.0.1:<port> replay $P
 uv run --with playwright python window.py http://127.0.0.1:<port> replay http://127.0.0.1:19090 http://127.0.0.1:13100 $P 348 334 engineer-1 70
-python3 margins.py http://127.0.0.1:19090   # and with the tokens from port 19092
+python3 margins.py http://127.0.0.1:19090
+python3 margins.py http://127.0.0.1:19090 http://127.0.0.1:19092   # with the tokens from port 19092
 uv run --script <skill>/board.py up
-uv run --with playwright python window.py http://127.0.0.1:3000 <password file> http://127.0.0.1:9090 http://127.0.0.1:3100 $P 348 336 engineer-1 20
+uv run --with playwright python window.py http://127.0.0.1:3000 <password file> http://127.0.0.1:9090 http://127.0.0.1:3100 $P 348 336 engineer-1 20   # second launch: engineer-2
 uv run --with playwright python telemetry.py http://127.0.0.1:3000 <password> http://127.0.0.1:9090 http://127.0.0.1:3100 $P <now - 3600> <now>
 uv run --script <skill>/board.py down
 ```
@@ -737,23 +772,23 @@ with sync_playwright() as p:
 `margins.py`:
 
 ```python
-"""Per launch: times of first/last call vs first/last fitting token sample. margins.py <prom>"""
+"""Per launch: times of first/last call vs first/last fitting token sample. margins.py <prom> [<prom with the tokens>]"""
 import json,sys,re,collections,urllib.parse,urllib.request
 sys.path.insert(0,__file__.rsplit('/',1)[0])
 from events import get
-P=sys.argv[1]; A,B=1794500000,1798399300
-def q(e,t):
+P=sys.argv[1]; TOKENS=sys.argv[-1]; A,B=1794500000,1798403100
+def q(e,t,P=P):
     return json.load(urllib.request.urlopen(P+'/api/v1/query?'+urllib.parse.urlencode({'query':e,'time':t}),timeout=100))['data']['result']
 ROLE={'pm':'pm','software-engineer':'engineer','frontend-engineer':'engineer','qa-engineer':'qa-claude','planner':'planner'}
-def raw(sel):
+def raw(sel,P=P):
     out=collections.defaultdict(list);t=A
     while t<B:
         t+=86400
-        for s in q(sel+'[1d]',t):
+        for s in q(sel+'[1d]',t,P):
             m=s['metric']; k=(m.get('agk_project'),m.get('issue',''),m.get('role'),m.get('launch',''))
             out[k]+=[x[0] for x in s['values'] if float(x[1])!=0 or sel=='agk_marker']
     return {k:sorted(set(v)) for k,v in out.items()}
-tok=raw('agk:tokens:1m'); mark=raw('agk_marker')
+tok=raw('agk:tokens:1m',TOKENS); mark=raw('agk_marker')
 ev=get('{agk_project=~".+"} |~ "claude_code.(tool_result|api_request)" | agent_id!=""',A,B)
 name={}; calls=collections.defaultdict(list)
 for t,s,l in ev:
@@ -768,7 +803,7 @@ for (p,a),ts in calls.items():
     ks=[(sum(1 for m in ms if ts[0]-30<=m<=ts[-1]+30),k) for k,ms in mark.items() if k[0]==p and k[2]==r and k[3]]
     n,k=max(ks) if ks else (0,None)
     if not n or not tok.get(k): print(f"| {p} | {k[1] if n else '-'} | {k[3] if n else '-'} | {len(ts)} | no tokens under this launch | | | |"); continue
-    s=tok[k]; lo,hi=s[0]-270,s[-1]+210; out=sum(not lo<=t<=hi for t in ts); bad+=bool(out)
+    s=tok[k]; lo,hi=s[0]-300,s[-1]+300; out=sum(not lo<=t<=hi for t in ts); bad+=bool(out)
     print(f"| {p} | {k[1]} | {k[3]} | {len(ts)} | {s[0]-ts[0]:.0f} s | {ts[-1]-s[-1]:.0f} s | {out} | {ts[0]-lo:.0f} s / {hi-ts[-1]:.0f} s |")
 print("launches with calls outside the window:",bad)
 ```
