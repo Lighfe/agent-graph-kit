@@ -60,7 +60,7 @@ Changed and added:
 
 - Active time is the time in which an agent works on the task: it thinks, calls a tool, or waits for its own tool, for example a test run, however long it takes
 - Not active: the agent's turn ended and it waits for the owner; the session is paused or the machine is off; the agent stopped on a usage limit and waits for the reset. When work continues, the clock runs again
-- Source: Claude Code `claude_code.active_time.total` with `type=cli` (tool execution and model answers; idle time is not in it). Codex: the durations of its turns (API requests and tool calls)
+- Source: the Claude Code events `claude_code.api_request` and `claude_code.tool_result` in Loki (model answers and tool execution; each has its duration). `facts.py` joins them to active seconds per role; a gap with no model request and no tool call is not counted. The counter `claude_code.active_time.total` is not used: it names no role and stops after the first minutes of a session (issue #333). Codex: the durations of its turns (API requests and tool calls)
 - Time per issue and per stage is the union of the active periods. When two agents work at the same time (the orchestrator waits while its subagent works), that stretch counts once. The orchestrator's time counts once, not once per model
 - Precision: about one minute (the OTel export interval). This is enough to see which issue and role take long
 - Shown in hours with one decimal, or minutes below one hour
