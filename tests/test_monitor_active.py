@@ -304,6 +304,35 @@ def test_seconds_count_with_the_known_launches_when_github_does_not_answer():
     assert per_launch(active) == {("5", "10", "pm-1", "pm"): 10}
 
 
+# --- the subagents of a launch (issue #334) ---------------------------------------------------
+
+def test_agents_of_a_launch_are_the_subagents_with_its_role():
+    active = counter(stages=[stage((10, [receipt(0, "pm"), receipt(61, "engineer")], None))])
+    active.add([request(50, 50, "a", "agk:pm"), request(70, 9, "b", "software-engineer"), tool(75, 5, "b"),
+                request(90, 5, "c", "general-purpose"), request(100, 5)], LATER)
+    # neither the helper agent "c" nor the orchestrator is an agent of the launch
+    assert active.agents == {(P, "5", "10", "pm", "pm-1", "a"), (P, "5", "10", "engineer", "engineer-1", "b")}
+
+
+@pytest.mark.parametrize("agent, roles", [("qa-engineer", {"qa-claude"}), ("qa-codex", set())])
+def test_agent_of_a_qa_launch(agent, roles):
+    active = counter(stages=[stage((10, [receipt(0, "qa", agent=agent)], None))])
+    active.add([request(50, 50, "a", "qa-engineer")], LATER)
+    assert {a[3] for a in active.agents} == roles
+
+
+def test_a_continued_agent_belongs_to_both_launches():
+    active = counter(stages=[stage((10, [receipt(0, "engineer"), receipt(100, "engineer", 2)], None))])
+    active.add([request(20, 20, "a", "software-engineer"), request(130, 30, "a", "software-engineer")], LATER)
+    assert {(a[4], a[5]) for a in active.agents} == {("engineer-1", "a"), ("engineer-2", "a")}
+
+
+def test_an_agent_without_a_launch_is_not_listed():
+    active = counter()
+    active.add([request(10, 10, "a", "pm")], LATER)
+    assert active.agents == set()
+
+
 # --- no event twice, also after a restart -----------------------------------------------------
 
 def test_an_event_that_is_read_again_counts_once():
@@ -423,6 +452,9 @@ def test_metrics_have_the_counter_with_the_launch_and_the_run(loki, monkeypatch)
     assert "# TYPE agk_claude_active_seconds_total counter\n" in f.body()
     assert (f'agk_claude_active_seconds_total{{agk_project="own/demo",stage="5",issue="10",role="pm",launch="pm-1",'
             f'run="{T0 // S}"}} 20.5\n') in f.body()
+    assert "# TYPE agk_launch_agent gauge\n" in f.body()
+    assert ('agk_launch_agent{agk_project="own/demo",stage="5",issue="10",role="pm",launch="pm-1",agent_id="a"} 1\n'
+            in f.body())
 
 
 def test_events_after_a_time_without_loki_are_read(loki):

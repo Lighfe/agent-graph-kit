@@ -50,6 +50,34 @@
         "definition": "label_values(agk_issue_info{agk_project=\"$project\"}, stage)",
         "includeAll": false,
         "multi": false
+      },
+      {
+        "name": "now_agents",
+        "label": "now_agents",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "agk-prometheus"
+        },
+        "refresh": 2,
+        "sort": 0,
+        "query": {
+          "query": "query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project=\"$project\"}[1d]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project=\"$project\"}) or label_replace(agk_marker{agk_project=\"$project\",role=\"orchestrator\"}, \"agent_id\", \"orchestrator\", \"\", \"\") or label_replace(vector(0), \"agent_id\", \"none\", \"\", \"\"))",
+          "refId": "now_agents"
+        },
+        "definition": "query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project=\"$project\"}[1d]) * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project=\"$project\"}) or label_replace(agk_marker{agk_project=\"$project\",role=\"orchestrator\"}, \"agent_id\", \"orchestrator\", \"\", \"\") or label_replace(vector(0), \"agent_id\", \"none\", \"\", \"\"))",
+        "regex": "/agent_id=\"(?<value>[^\"]*)\"/",
+        "includeAll": true,
+        "multi": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "hide": 2
       }
     ]
   },
@@ -58,7 +86,7 @@
       "id": 1,
       "type": "stat",
       "title": "Now",
-      "description": "The subagent in work now: role, issue, return number, active time, tokens, time since its last step (the last minute with token use), last tool and target. Only the orchestrator: role \"orchestrator\" and its last tool. A tile \"facts age\" shows only when the facts are more than 2 minutes old.",
+      "description": "The subagent in work now: role, issue, return number, active time, tokens, time since its last step (the last minute with token use), last tool and target. The last tool is the one of the role shown: while a subagent works, a newer tool call of the orchestrator does not replace it, and for the first minute or so of a launch there is none. Only the orchestrator: role \"orchestrator\" and its last tool. A tile \"facts age\" shows only when the facts are more than 2 minutes old.",
       "datasource": {
         "type": "datasource",
         "uid": "-- Mixed --"
@@ -127,7 +155,7 @@
             "uid": "agk-loki"
           },
           "refId": "E",
-          "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\"",
+          "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" | label_format agk_agent=`{{ or .agent_id \"orchestrator\" }}` | agk_agent=~\"$now_agents\" | drop tool_input",
           "editorMode": "code",
           "queryType": "range",
           "maxLines": 1

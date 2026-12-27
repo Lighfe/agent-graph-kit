@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # ///
 """Facts for the monitoring boards (issue #310): stage issues, the attribution marker, the open launch
-(issue #327), usage limits and the active seconds of Claude Code (issue #333) as Prometheus metrics on 127.0.0.1 or, when `board.py up` asks, on the gateway of the Docker network.
+(issue #327), usage limits, the active seconds of Claude Code (issue #333) and the subagents of each launch (issue #334) as Prometheus metrics on 127.0.0.1 or, when `board.py up` asks, on the gateway of the Docker network.
 
   uv run --script facts.py [--host ADDRESS] [--port N] [--interval SECONDS] [--loki URL]
 
@@ -358,6 +358,7 @@ class ActiveTime:
         self.covered = {}  # project: periods
         self.roles = {}  # (project, agent_id): role
         self.counted = {}  # (project, stage, issue, role, launch): nanoseconds
+        self.agents = set()  # (project, stage, issue, role, launch, agent_id), see `render_agents`
         self.waiting = []  # (end of the call, project, agent_id, nanoseconds)
         self.github = (0, {})  # the begin of the last read of GitHub that worked, and {project: stages}
 
@@ -393,6 +394,8 @@ class ActiveTime:
             marker = pick_marker(stages.get(project), github_time(end)) or {"stage": "", "issue": "", "launch": ""}
             key = (project, marker["stage"], marker["issue"], role or "other", marker["launch"])
             self.counted[key] = self.counted.get(key, 0) + ns
+            if agent and role == marker.get("role"):
+                self.agents.add((*key, agent))
 
     def seconds(self):
         return {key: ns / SECOND for key, ns in self.counted.items()}
@@ -444,6 +447,16 @@ def render_active(active):
     lines += [_series(name, {**dict(zip(("agk_project", "stage", "issue", "role", "launch"), key)),
                              "run": active.start // SECOND}, repr(round(seconds, 3)))
               for key, seconds in sorted(active.seconds().items())]
+    return "\n".join(lines) + "\n"
+
+
+def render_agents(active):
+    """The Prometheus text of the subagents of each launch: those with the role of the launch. The boards use it
+    to find the tool calls of a launch in Loki, as a `tool_result` event has an `agent_id` but no role."""
+    name = "agk_launch_agent"
+    lines = [f"# HELP {name} The subagents that work for a launch, 1 each.", f"# TYPE {name} gauge"]
+    lines += [_series(name, dict(zip(("agk_project", "stage", "issue", "role", "launch", "agent_id"), agent)), 1)
+              for agent in sorted(active.agents)]
     return "\n".join(lines) + "\n"
 
 
@@ -546,7 +559,7 @@ class Facts:
             begin = max(begin, self.active_read - READ_OVERLAP)
         try:
             self.active.add(read_events(self.loki_url, begin, now), now)
-            text = render_active(self.active)
+            text = render_active(self.active) + render_agents(self.active)
         except Exception as e:  # any error: keep the previous seconds, log it once, go on
             if not self.active_error:
                 log(f"active time: read of Loki failed, previous seconds kept: {e}")

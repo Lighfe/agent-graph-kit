@@ -3,6 +3,7 @@ history board (issue #314, `grafana/boards/history.json`).
 
 No test needs Grafana or Docker. The checks read the board JSON only."""
 
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -109,7 +110,8 @@ def test_live_board_header():
     assert "id" not in b
     assert b["refresh"] == "30s"
     names = [v["name"] for v in b["templating"]["list"]]
-    assert names == ["project", "stage"]
+    assert names == ["project", "stage", "now_agents"]
+    assert [v["name"] for v in b["templating"]["list"] if v.get("hide")] == ["now_agents"]
 
 
 def test_live_panel_types():
@@ -386,21 +388,23 @@ def _header_series():
 EXTRA_SERIES = {"claude_code_lines_of_code_count_total", "claude_code_commit_count_total",
                 "claude_code_pull_request_count_total"}
 RECORDED = {"agk:tokens:1m", "agk:active_seconds:1m"}
-FACTS = {"agk_issue_info", "agk_marker", "agk_usage_limit_percent", "agk_facts_last_success_seconds"}
-LABELS = {"agk_project", "stage", "issue", "title", "order", "role", "launch", "kind", "model", "provider", "window"}
+FACTS = {"agk_issue_info", "agk_marker", "agk_usage_limit_percent", "agk_facts_last_success_seconds",
+         "agk_launch_agent"}
+LABELS = {"agent_id", "agk_project", "stage", "issue", "title", "order", "role", "launch", "kind", "model", "provider", "window"}
 # labels that a query makes itself (label_replace, label_join) or that the Claude counters carry
 DERIVED = {"ord", "short", "slot", "attempt", "type", "key"}
 # attributes of the Loki events (structured metadata)
 LOKI_FIELDS = {"tool_name", "duration_ms"}
-# Attributes the history board (#314) adds, read as Loki structured metadata. No real data confirmed them yet.
-# The role of an event, as in the recording rules (agk.yml):
-LOKI_ROLE_FIELDS = {"query_source", "agent_name"}
-# The tool details (OTEL_LOG_TOOL_DETAILS=1): the JSON attribute and the keys the board reads from it:
-LOKI_TOOL_FIELDS = {"tool_parameters", "file_path", "full_command"}
+# Attributes the history board (#314) reads as Loki structured metadata, checked on real events (issue #334).
+# A tool_result has an agent_id when a subagent made the call; only an api_request has the agent_name:
+LOKI_ROLE_FIELDS = {"agent_id", "agent_name"}
+# The tool details (OTEL_LOG_TOOL_DETAILS=1): the JSON attributes and the keys the board reads from them (the
+# file path is only in tool_input, the command in tool_parameters):
+LOKI_TOOL_FIELDS = {"tool_input", "file_path", "tool_parameters", "full_command", "event_name"}
 # The token counts and the model of a claude_code.api_request event:
 LOKI_API_FIELDS = {"input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "model"}
 # Labels the history board makes in its LogQL pipelines (label_format), and the parser error labels it drops:
-LOKI_DERIVED = {"agk_role", "agk_in_launch", "agk_target", "agk_context", "agk_tool", "agk_tokens", "agk_doc",
+LOKI_DERIVED = {"agk_role", "agk_agent", "agk_target", "agk_context", "agk_tool", "agk_tokens", "agk_doc",
                 "__error__", "__error_details__"}
 LOKI_ALL = LOKI_FIELDS | LOKI_ROLE_FIELDS | LOKI_TOOL_FIELDS | LOKI_API_FIELDS | LOKI_DERIVED
 EVENTS = {"claude_code.tool_result", "claude_code.api_request", "claude_code.api_error", "codex.api_request"}
@@ -447,7 +451,7 @@ def test_queries_use_known_names(load):
             # label filters, parsers, label_format and drop name only known fields
             for lab in re.findall(r"\|\s*(\w+)\s*(?:=~|!~|!=|==|=|<=|>=|<|>)", plain):
                 assert lab in LOKI_ALL, (title, lab)
-            for m in re.finditer(r"\|\s*(?:json|label_format|drop)\s+([^|]*)", plain):
+            for m in re.finditer(r"\|\s*(?:json|label_format|drop)\s+([^|[]*)", plain):
                 for lab in re.findall(r"(\w+)\s*(?:=|,|$)", m.group(1)):
                     assert lab in LOKI_ALL, (title, lab)
             # the fields a template reads
@@ -509,7 +513,7 @@ def test_history_board_header():
     b = history()
     assert b["title"] == "Stages"
     names = [v["name"] for v in b["templating"]["list"]]
-    assert names == ["project", "stage", "issue", "launch", "launch_ago", "launch_span"]
+    assert names == ["project", "stage", "issue", "launch", "launch_ago", "launch_span", "launch_agents"]
     # the lists of earlier stages do not depend on the board range: an instant query over the stored year
     for v in b["templating"]["list"]:
         assert v["query"]["query"].startswith("query_result(")
@@ -703,15 +707,38 @@ def test_history_launch_window_is_stable():
         assert 400 - 60 - 2 <= start <= 400 - 60 and 640 <= end < 641, now
 
 
+NO_AGENT = 'label_replace(vector(0), "agent_id", "none", "", "")'
+FILE_PATH = 'line_format "{{.tool_input}}" | json file_path="file_path"'
+# The target of a tool call: the file path from tool_input, the command from tool_parameters. Both attributes are
+# dropped after that, as tool_input also holds prompts and file contents.
+TARGET = (FILE_PATH + ' | line_format "{{.tool_parameters}}" | json full_command="full_command"'
+          ' | line_format "{{.event_name}}" | drop tool_input, tool_parameters, __error__, __error_details__')
+
+
+def agent_variable(b, name):
+    """The query of a hidden variable with agent ids. It stands for all its values, joined with "|" in a regex."""
+    v = next(x for x in b["templating"]["list"] if x["name"] == name)
+    assert v["includeAll"] is True and v["multi"] is True and v["hide"] == 2
+    assert v["current"]["value"] == ["$__all"]
+    assert re.search(v["regex"].strip("/").replace("(?<", "(?P<"), '{agent_id="ab12"} 1 1').group("value") == "ab12"
+    # the value "none" is always there: an empty variable would match the events without an agent_id
+    assert v["query"]["query"].endswith(f" or {NO_AGENT})")
+    return v["query"]["query"]
+
+
 def test_history_steps_of_the_launch_only():
     t = htop()
-    role = re.compile(r'label_format agk_role=`\{\{ if eq \.query_source "main" \}\}orchestrator')
-    launch = '"$launch" }}1{{ end }}` | agk_in_launch="1"'
+    # a tool_result has no agent_name: facts.py gives the subagents of the launch, by agent_id
+    assert agent_variable(history(), "launch_agents") == (
+        'query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project="$project",issue="$issue",'
+        f'launch="$launch"}}[365d])) or {NO_AGENT})')
     for title in ("Steps of the launch", "Steps of the launch (table)"):
         p = t[title]
         for x in p["targets"]:
-            assert role.search(x["expr"]) and launch in x["expr"], (title, x["refId"])
+            assert x["expr"].split(" | ")[1] == 'agent_id=~"$launch_agents"', (title, x["refId"])
+            assert "agent_name" not in x["expr"] and "query_source" not in x["expr"], (title, x["refId"])
         assert "qa-codex" in p["description"] and "#322" in p["description"], title
+        assert "agk_launch_agent" in p["description"], title
         # each event stays one bar, point or row: log queries, no metric aggregation over an interval
         # (QA counterexample of attempt 1: two calls of 20 and 30 ms in one interval became one 30 ms sample)
         for x in p["targets"]:
@@ -729,10 +756,71 @@ def test_history_steps_of_the_launch_only():
             if x["id"] == "filterFieldsByName"}
     assert keep == {"A": ["Time", "tool_name", "agk_target", "duration_ms"], "B": ["Time", "agk_context"],
                     "C": ["Time", "tool_name", "agk_target", "duration_ms"]}
-    # the agent names map to the roles of the recording rules
-    rules = RULES.read_text(encoding="utf-8")
-    for name in ("software-engineer", "frontend-engineer", "qa-engineer", "planner"):
-        assert name in rules and f'"{name}"' in t["Steps of the launch"]["targets"][0]["expr"]
+
+
+def test_history_target_of_a_tool_call():
+    t = htop()
+    bars = {x["refId"]: x["expr"] for x in t["Steps of the launch"]["targets"]}
+    for ref in ("A", "C"):
+        assert f" | {TARGET} | " in bars[ref], ref
+        assert bars[ref].endswith('label_format agk_target="{{.file_path}}{{.full_command}}"'), ref
+    (row,) = t["Steps of the launch (table)"]["targets"]
+    assert f" | {TARGET} | " in row["expr"]
+    assert "agk_target=`{{ .file_path }}{{ .full_command }}{{ if .input_tokens }}{{ .model }}{{ end }}`" in row["expr"]
+
+
+@BOARDS
+def test_no_panel_shows_the_tool_input(load):
+    """tool_input also holds prompts, file contents and reports: a query takes only the file path out of it."""
+    for title, t in queries(load()):
+        if t["datasource"]["type"] != "loki" or "claude_code.tool_result" not in t["expr"]:
+            continue
+        assert "tool_input" not in t["expr"].replace(FILE_PATH, "").replace("| drop tool_input", ""), title
+        if "_over_time" not in t["expr"]:  # a log query gives all attributes that it does not drop
+            assert "| drop tool_input" in t["expr"], (title, t["refId"])
+    for p in panels(load()):
+        assert "tool_input" not in json.dumps(p.get("transformations", [])), p["title"]
+
+
+def test_now_shows_the_last_tool_of_the_role_in_work():
+    b = board()
+    (tool,) = [x for x in top(b)["Now"]["targets"] if x["datasource"]["type"] == "loki"]
+    assert tool["maxLines"] == 1
+    # an event without agent_id is from the orchestrator
+    assert '| label_format agk_agent=`{{ or .agent_id "orchestrator" }}` | agk_agent=~"$now_agents"' in tool["expr"]
+    # the subagents of the launch of the marker, and the orchestrator only when the marker names it
+    assert agent_variable(b, "now_agents") == (
+        'query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project="$project"}[1d])'
+        ' * on (agk_project, stage, issue, role, launch) group_left () agk_marker{agk_project="$project"})'
+        ' or label_replace(agk_marker{agk_project="$project",role="orchestrator"}, "agent_id", "orchestrator", "", "")'
+        f" or {NO_AGENT})")
+    # it is read again at each refresh of the board
+    assert next(v for v in b["templating"]["list"] if v["name"] == "now_agents")["refresh"] == 2
+
+
+def test_history_role_of_a_kit_read():
+    expr = htop()["Kit document reads per role"]["targets"][0]["expr"]
+    events = 'count_over_time({agk_project="$project"} |= "claude_code.tool_result"'
+    # the reads by agent_id, times the role that the events of that agent_id with an agent_name give
+    reads = "sum by (agent_id, agk_doc) (" + expr.split("sum by (agent_id, agk_doc) (")[1].split(" * on (agent_id)")[0]
+    names = "count by (agent_id, agk_role) (" + expr.split("count by (agent_id, agk_role) (")[1].split(" > bool 0")[0]
+    assert expr == (f"sum by (agk_role, agk_doc) ({reads} * on (agent_id) group_left (agk_role) ({names} > bool 0)"
+                    f' or label_replace({reads} unless on (agent_id) {names}, "agk_role", "other", "", ""))')
+    assert events in reads and f"| {FILE_PATH} |" in reads
+    assert "agent_name" not in reads and "tool_parameters" not in expr
+    assert events + ' or "claude_code.api_request" | agent_id="" or agent_name!="" | label_format agk_role=`' in names
+    # the same names and roles as facts.py
+    spec = importlib.util.spec_from_file_location("agk_monitor_facts_boards", SKILL / "facts.py")
+    facts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(facts)
+    role = re.search(r"agk_role=`(.*?)`", names).group(1)
+    start = '{{ if not .agent_id }}orchestrator{{ else }}{{ with regexReplaceAll "^.*:" .agent_name "" }}'
+    end = "{{ else }}other{{ end }}{{ end }}{{ end }}"
+    assert role.startswith(start) and role.endswith(end)
+    got = {}
+    for condition, value in re.findall(r"\{\{ (?:else )?if (.*?) \}\}([\w-]+)", role[len(start):-len(end)]):
+        got.update({name: value for name in re.findall(r'eq \. "([^"]+)"', condition)})
+    assert got == facts.AGENT_ROLES
 
 
 def test_history_kit_documents():

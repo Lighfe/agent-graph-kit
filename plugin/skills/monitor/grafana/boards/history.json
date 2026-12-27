@@ -131,6 +131,34 @@
     "includeAll": false,
     "multi": false,
     "hide": 2
+   },
+   {
+    "name": "launch_agents",
+    "label": "launch_agents",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "agk-prometheus"
+    },
+    "refresh": 1,
+    "sort": 0,
+    "query": {
+     "query": "query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"}[365d])) or label_replace(vector(0), \"agent_id\", \"none\", \"\", \"\"))",
+     "refId": "launch_agents"
+    },
+    "definition": "query_result(count by (agent_id) (last_over_time(agk_launch_agent{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"}[365d])) or label_replace(vector(0), \"agent_id\", \"none\", \"\", \"\"))",
+    "regex": "/agent_id=\"(?<value>[^\"]*)\"/",
+    "includeAll": true,
+    "multi": true,
+    "current": {
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "hide": 2
    }
   ]
  },
@@ -1585,7 +1613,7 @@
    "id": 6,
    "type": "timeseries",
    "title": "Steps of the launch",
-   "description": "One bar per tool call at its time, its height the duration; rose above 2 minutes (log scale, so short calls stay visible). The hover gives the tool and its target. The line is the context size of each API request (input + cache read + cache creation tokens, right axis), one point per request. Only the events of the selected launch: open a launch with a click on its row in \"Launches of the issue\" (or pick it in the filter launch). This panel has its own time range: the first to last minute of the launch in agk:active_seconds:1m, computed when the board loads, so it does not depend on the board range and stays the same after a reload. The events of the role of the launch in that window are shown. For a qa-codex launch this panel stays empty: Codex sends other events (Codex steps: issue #322). Tool targets need OTEL_LOG_TOOL_DETAILS=1.",
+   "description": "One bar per tool call at its time, its height the duration; rose above 2 minutes (log scale, so short calls stay visible). The hover gives the tool and its target. The line is the context size of each API request (input + cache read + cache creation tokens, right axis), one point per request. Only the events of the selected launch: open a launch with a click on its row in \"Launches of the issue\" (or pick it in the filter launch). This panel has its own time range: the first to last minute of the launch in agk:active_seconds:1m, computed when the board loads, so it does not depend on the board range and stays the same after a reload. The events of the subagents of the launch in that window are shown: facts.py finds them (agk_launch_agent) by the agent_id, which each tool call has, and the agent name of the API requests with that id. A launch from before facts.py wrote this metric (issue #334) stays empty. For a qa-codex launch this panel stays empty: Codex sends other events (Codex steps: issue #322). The target is the file path of a Read, Write or Edit and the command of a Bash call; it needs OTEL_LOG_TOOL_DETAILS=1.",
    "datasource": {
     "type": "loki",
     "uid": "agk-loki"
@@ -1606,7 +1634,7 @@
       "uid": "agk-loki"
      },
      "refId": "A",
-     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" | label_format agk_role=`{{ if eq .query_source \"main\" }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ else }}other{{ end }}{{ end }}` | label_format agk_in_launch=`{{ if hasPrefix (printf \"%s-\" (regexReplaceAll \"^qa-claude$\" .agk_role \"qa\")) \"$launch\" }}1{{ end }}` | agk_in_launch=\"1\" | line_format \"{{.tool_parameters}}\" | json file_path=\"file_path\", full_command=\"full_command\" | drop __error__, __error_details__ | duration_ms <= 120000 | label_format agk_target=\"{{.file_path}}{{.full_command}}\"",
+     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" | agent_id=~\"$launch_agents\" | line_format \"{{.tool_input}}\" | json file_path=\"file_path\" | line_format \"{{.tool_parameters}}\" | json full_command=\"full_command\" | line_format \"{{.event_name}}\" | drop tool_input, tool_parameters, __error__, __error_details__ | duration_ms <= 120000 | label_format agk_target=\"{{.file_path}}{{.full_command}}\"",
      "queryType": "range",
      "editorMode": "code",
      "maxLines": 5000
@@ -1617,7 +1645,7 @@
       "uid": "agk-loki"
      },
      "refId": "B",
-     "expr": "{agk_project=\"$project\"} |= \"claude_code.api_request\" | label_format agk_role=`{{ if eq .query_source \"main\" }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ else }}other{{ end }}{{ end }}` | label_format agk_in_launch=`{{ if hasPrefix (printf \"%s-\" (regexReplaceAll \"^qa-claude$\" .agk_role \"qa\")) \"$launch\" }}1{{ end }}` | agk_in_launch=\"1\" | label_format agk_context=`{{ add (int .input_tokens) (int .cache_read_tokens) (int .cache_creation_tokens) }}`",
+     "expr": "{agk_project=\"$project\"} |= \"claude_code.api_request\" | agent_id=~\"$launch_agents\" | label_format agk_context=`{{ add (int .input_tokens) (int .cache_read_tokens) (int .cache_creation_tokens) }}`",
      "queryType": "range",
      "editorMode": "code",
      "maxLines": 5000
@@ -1628,7 +1656,7 @@
       "uid": "agk-loki"
      },
      "refId": "C",
-     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" | label_format agk_role=`{{ if eq .query_source \"main\" }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ else }}other{{ end }}{{ end }}` | label_format agk_in_launch=`{{ if hasPrefix (printf \"%s-\" (regexReplaceAll \"^qa-claude$\" .agk_role \"qa\")) \"$launch\" }}1{{ end }}` | agk_in_launch=\"1\" | line_format \"{{.tool_parameters}}\" | json file_path=\"file_path\", full_command=\"full_command\" | drop __error__, __error_details__ | duration_ms > 120000 | label_format agk_target=\"{{.file_path}}{{.full_command}}\"",
+     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" | agent_id=~\"$launch_agents\" | line_format \"{{.tool_input}}\" | json file_path=\"file_path\" | line_format \"{{.tool_parameters}}\" | json full_command=\"full_command\" | line_format \"{{.event_name}}\" | drop tool_input, tool_parameters, __error__, __error_details__ | duration_ms > 120000 | label_format agk_target=\"{{.file_path}}{{.full_command}}\"",
      "queryType": "range",
      "editorMode": "code",
      "maxLines": 5000
@@ -2199,7 +2227,7 @@
    "id": 8,
    "type": "table",
    "title": "Steps of the launch (table)",
-   "description": "The tool calls and API requests of the selected launch in time order: step number, tool (an API request shows \"API request\" and the model as target), target, duration, tokens of the API request (input + output + cache read + cache creation), time. Only the events of the selected launch: open a launch with a click on its row in \"Launches of the issue\" (or pick it in the filter launch). This panel has its own time range: the first to last minute of the launch in agk:active_seconds:1m, computed when the board loads, so it does not depend on the board range and stays the same after a reload. The events of the role of the launch in that window are shown. For a qa-codex launch this panel stays empty: Codex sends other events (Codex steps: issue #322). Tool targets need OTEL_LOG_TOOL_DETAILS=1.",
+   "description": "The tool calls and API requests of the selected launch in time order: step number, tool (an API request shows \"API request\" and the model as target), target, duration, tokens of the API request (input + output + cache read + cache creation), time. Only the events of the selected launch: open a launch with a click on its row in \"Launches of the issue\" (or pick it in the filter launch). This panel has its own time range: the first to last minute of the launch in agk:active_seconds:1m, computed when the board loads, so it does not depend on the board range and stays the same after a reload. The events of the subagents of the launch in that window are shown: facts.py finds them (agk_launch_agent) by the agent_id, which each tool call has, and the agent name of the API requests with that id. A launch from before facts.py wrote this metric (issue #334) stays empty. For a qa-codex launch this panel stays empty: Codex sends other events (Codex steps: issue #322). The target is the file path of a Read, Write or Edit and the command of a Bash call; it needs OTEL_LOG_TOOL_DETAILS=1.",
    "datasource": {
     "type": "loki",
     "uid": "agk-loki"
@@ -2220,7 +2248,7 @@
       "uid": "agk-loki"
      },
      "refId": "A",
-     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" or \"claude_code.api_request\" | label_format agk_role=`{{ if eq .query_source \"main\" }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ else }}other{{ end }}{{ end }}` | label_format agk_in_launch=`{{ if hasPrefix (printf \"%s-\" (regexReplaceAll \"^qa-claude$\" .agk_role \"qa\")) \"$launch\" }}1{{ end }}` | agk_in_launch=\"1\" | line_format \"{{.tool_parameters}}\" | json file_path=\"file_path\", full_command=\"full_command\" | drop __error__, __error_details__ | label_format agk_tool=`{{ or .tool_name \"API request\" }}`, agk_target=`{{ .file_path }}{{ .full_command }}{{ if .input_tokens }}{{ .model }}{{ end }}`, agk_tokens=`{{ if .input_tokens }}{{ add (int .input_tokens) (int .output_tokens) (int .cache_read_tokens) (int .cache_creation_tokens) }}{{ end }}`",
+     "expr": "{agk_project=\"$project\"} |= \"claude_code.tool_result\" or \"claude_code.api_request\" | agent_id=~\"$launch_agents\" | line_format \"{{.tool_input}}\" | json file_path=\"file_path\" | line_format \"{{.tool_parameters}}\" | json full_command=\"full_command\" | line_format \"{{.event_name}}\" | drop tool_input, tool_parameters, __error__, __error_details__ | label_format agk_tool=`{{ or .tool_name \"API request\" }}`, agk_target=`{{ .file_path }}{{ .full_command }}{{ if .input_tokens }}{{ .model }}{{ end }}`, agk_tokens=`{{ if .input_tokens }}{{ add (int .input_tokens) (int .output_tokens) (int .cache_read_tokens) (int .cache_creation_tokens) }}{{ end }}`",
      "queryType": "range",
      "editorMode": "code",
      "maxLines": 5000
@@ -2414,7 +2442,7 @@
    "id": 9,
    "type": "barchart",
    "title": "Kit document reads per role",
-   "description": "One bar per role: how often its agents read a kit document (a Read of a file under docs/, .agents/skills/ or plugin/skills/, or of AGENTS.md or CLAUDE.md). The hover gives each document and its read count. Time range: the last 30 days, fixed (Loki refuses a longer query). Needs OTEL_LOG_TOOL_DETAILS=1 for the file path.",
+   "description": "One bar per role: how often its agents read a kit document (a Read of a file under docs/, .agents/skills/ or plugin/skills/, or of AGENTS.md or CLAUDE.md). The hover gives each document and its read count. Time range: the last 30 days, fixed (Loki refuses a longer query). A read has no role of its own: it gets the role of the API requests with the same agent_id, a read without agent_id is from the orchestrator, and a read whose agent has no known name is \"other\". Needs OTEL_LOG_TOOL_DETAILS=1 for the file path.",
    "datasource": {
     "type": "loki",
     "uid": "agk-loki"
@@ -2433,7 +2461,7 @@
       "uid": "agk-loki"
      },
      "refId": "A",
-     "expr": "sum by (agk_role, agk_doc) (count_over_time({agk_project=\"$project\"} |= \"claude_code.tool_result\" | tool_name=\"Read\" | label_format agk_role=`{{ if eq .query_source \"main\" }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ else }}other{{ end }}{{ end }}` | line_format \"{{.tool_parameters}}\" | json file_path=\"file_path\" | drop __error__, __error_details__ | label_format agk_doc=`{{ regexReplaceAll \"^.*/((?:docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md)$\" .file_path \"${1}\" }}` | agk_doc=~\"(docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md\" [$__range]))",
+     "expr": "sum by (agk_role, agk_doc) (sum by (agent_id, agk_doc) (count_over_time({agk_project=\"$project\"} |= \"claude_code.tool_result\" | tool_name=\"Read\" | line_format \"{{.tool_input}}\" | json file_path=\"file_path\" | drop __error__, __error_details__ | label_format agk_doc=`{{ regexReplaceAll \"^.*/((?:docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md)$\" .file_path \"${1}\" }}` | agk_doc=~\"(docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md\" [$__range])) * on (agent_id) group_left (agk_role) (count by (agent_id, agk_role) (count_over_time({agk_project=\"$project\"} |= \"claude_code.tool_result\" or \"claude_code.api_request\" | agent_id=\"\" or agent_name!=\"\" | label_format agk_role=`{{ if not .agent_id }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ end }}{{ end }}` [$__range])) > bool 0) or label_replace(sum by (agent_id, agk_doc) (count_over_time({agk_project=\"$project\"} |= \"claude_code.tool_result\" | tool_name=\"Read\" | line_format \"{{.tool_input}}\" | json file_path=\"file_path\" | drop __error__, __error_details__ | label_format agk_doc=`{{ regexReplaceAll \"^.*/((?:docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md)$\" .file_path \"${1}\" }}` | agk_doc=~\"(docs|\\\\.agents/skills|plugin/skills)/.+|AGENTS\\\\.md|CLAUDE\\\\.md\" [$__range])) unless on (agent_id) count by (agent_id, agk_role) (count_over_time({agk_project=\"$project\"} |= \"claude_code.tool_result\" or \"claude_code.api_request\" | agent_id=\"\" or agent_name!=\"\" | label_format agk_role=`{{ if not .agent_id }}orchestrator{{ else }}{{ with regexReplaceAll \"^.*:\" .agent_name \"\" }}{{ if eq . \"pm\" }}pm{{ else if or (eq . \"software-engineer\") (eq . \"frontend-engineer\") }}engineer{{ else if eq . \"qa-engineer\" }}qa-claude{{ else if eq . \"planner\" }}planner{{ else }}other{{ end }}{{ end }}{{ end }}` [$__range])), \"agk_role\", \"other\", \"\", \"\"))",
      "queryType": "instant",
      "editorMode": "code"
     }
