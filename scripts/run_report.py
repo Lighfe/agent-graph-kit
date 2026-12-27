@@ -293,14 +293,18 @@ def read_jsonl(path):
 
 
 def read_record(path, stage=None, project=None):
-    """Return (lines, skipped). Only the last line of an id counts; stage and project filter."""
+    """Return (lines, skipped). Only the last line of an id counts; stage and project filter.
+
+    The issue line of a stage issue (role `issue`, `issue` equal to `stage`), which older records still
+    hold, is left out and not counted as skipped. Lines of other roles on the stage issue stay."""
     rows, skipped = read_jsonl(path)
     last = {}
     for i, d in enumerate(rows):
         last[d.get("id") if d.get("id") is not None else ("noid", i)] = d
     lines = [d for d in last.values()
              if (stage is None or d.get("stage") == stage)
-             and (project is None or d.get("project") == project)]
+             and (project is None or d.get("project") == project)
+             and not (d.get("role") == "issue" and d.get("issue") == d.get("stage"))]
     return lines, skipped
 
 

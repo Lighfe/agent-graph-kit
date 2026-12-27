@@ -65,6 +65,21 @@ def test_line_that_is_not_json_is_skipped():
     assert len(data.load_steps(STEPS)) == 5
 
 
+def test_stage_issue_line_is_skipped_and_other_lines_stay(tmp_path):
+    # Records written before #277 hold an issue line for the stage issue itself (issue #296).
+    path = tmp_path / "record.jsonl"
+    rows = [{"id": "s9", "project": "o/a", "stage": 9, "issue": 9, "role": "issue", "start": None, "end": None},
+            {"id": "i1", "project": "o/a", "stage": 9, "issue": 1, "role": "issue"},
+            {"id": "p9", "project": "o/a", "stage": 9, "issue": 9, "role": "planner", "provider": "claude",
+             "input_tokens": 10}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    record = data.load_record(path)
+    assert [r["id"] for r in record] == ["i1", "p9"]
+    totals = data.totals(record, ["issue", "role"])
+    assert len(totals) == 2
+    assert {(r["issue"], r["role"]) for r in totals} == {(1, "issue"), (9, "planner")}
+
+
 def test_missing_files_give_empty_results(tmp_path, monkeypatch):
     monkeypatch.setenv("STEPS_FILE", str(tmp_path / "no-steps.jsonl"))
     monkeypatch.setenv("RUN_RECORD_FILE", str(tmp_path / "no-record.jsonl"))

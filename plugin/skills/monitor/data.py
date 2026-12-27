@@ -67,7 +67,10 @@ def read_jsonl(path):
 
 
 def load_record(path=None):
-    return read_jsonl(path or rr.record_path())
+    """The run record lines, without the issue line of a stage issue (role `issue`, `issue` equal to
+    `stage`), which older records still hold. Lines of other roles on the stage issue stay."""
+    return [r for r in read_jsonl(path or rr.record_path())
+            if not (r.get("role") == "issue" and r.get("issue") == r.get("stage"))]
 
 
 def load_steps(path=None):

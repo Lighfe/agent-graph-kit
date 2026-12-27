@@ -423,6 +423,21 @@ def test_stage_help_names_both_modes(capsys):
     assert "comments mode" in stage_help and "stage issue" in stage_help and "--record" in stage_help
 
 
+def test_stage_issue_line_is_no_row_in_the_time_table(tmp_path, capsys):
+    # Records written before #277 hold an issue line for the stage issue itself (issue #296).
+    rows = [
+        {"v": 1, "id": "s9", "project": "o/a", "stage": 9, "issue": 9, "role": "issue", "escalations": 0,
+         "start": None, "end": None},
+        {"v": 1, "id": "i1", "project": "o/a", "stage": 9, "issue": 1, "role": "issue", "escalations": 0,
+         "start": "2026-10-21T10:00:00.000Z", "end": "2026-10-21T12:05:00.000Z"},
+        rline("p9", role="planner", issue=9, tok=(100, 10, 40, 1000)),
+    ]
+    code, cap = run_record_report(tmp_path, rows, capsys)
+    assert code == 0
+    assert table_rows(cap.out, "Time and escalations per issue") == [["#1", "2h 05m", "0"]]
+    assert [r[0] for r in table_rows(cap.out, "Tokens per issue")] == ["#9 (claude)"]
+
+
 def test_repo_weights_file_is_valid():
     w = run_report.load_weights(run_report.DEFAULT_WEIGHTS)
     assert w["claude"] == {"input": 1, "output": 5, "cache_creation": 1.25, "cache_read": 0.1}
