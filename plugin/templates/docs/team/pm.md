@@ -90,6 +90,8 @@ QA under `scripts/qa-codex` (the default checker) has no GitHub access; the fall
 
 When a criterion needs Docker, a running monitoring stack or another live system that the QA sandbox does not have, write the criterion so the engineer records the evidence in a committed file `docs/evidence/<issue>-<name>.md` (the commands, their outputs and the commit they ran on); QA checks that file and the code.
 
+A "tests pass" criterion. When the project's suite has the pytest marker `integration`, the criterion names the test command with `-m "not integration"` for QA (example: `uv run --with pytest pytest -m "not integration"`), and says that the engineer states the result line of the full suite in `## Engineer: DONE`. The reason: the QA sandbox reaches only `localhost` and can stop a full run when a test starts a real tool that calls another host.
+
 Write into the issue that the newest `## Engineer: DONE` is complete on its own: it does not point to older comments for facts that QA needs.
 
 Do not write a criterion about telling the owner something. A result cannot show it.
