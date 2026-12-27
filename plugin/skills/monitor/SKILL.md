@@ -9,7 +9,7 @@ This skill writes one row per step (assistant message) of each Claude Code launc
 
 ## Steps
 
-1. Run the script from this skill's folder in the project root:
+1. Run the script from this skill's folder. For a project in the project list (`monitor-projects.json`, written by `board.py up`) any current folder is fine; else run it in the project's repo:
 
    ```bash
    uv run --script "${CLAUDE_SKILL_DIR}/steps.py" collect --project <owner/name> [--transcripts <transcript folder>] [--codex-runs <stream folder>] [--stage <stage issue number>]
@@ -17,9 +17,14 @@ This skill writes one row per step (assistant message) of each Claude Code launc
 
 2. The script prints how many rows it wrote. Running it again adds no second row for the same step.
 
-- `--transcripts`: default `~/.claude/projects/<current dir with each character that is not a letter or digit replaced by ->`. Every `*.jsonl` under it is read, subagent transcripts included.
+- `--project`: the form `owner/name`, letter case ignored for a listed project. Any other form (for example only `name`) exits 2 and writes nothing.
+- Project folder: `collect` writes only rows of launches of `--project`, whatever the current folder is.
+  - The project is in the project list `<state dir>/monitor-projects.json` (`$XDG_STATE_HOME/agent-graph-kit`, else `~/.local/state/agent-graph-kit`): the folder is the `repo` of its entry, and the rows have the listed spelling of the name.
+  - It is not listed, or there is no usable list (the list needs Docker once, `collect` does not): the folder is the top folder of the git repo of the current folder, but only when `gh repo view` names the same project there. Else, without `--transcripts`, `collect` exits 2 and writes nothing, also no Codex rows. The ways out: run it in the project's folder, add the project with `board.py up`, or give `--transcripts`.
+- `--transcripts`: default `~/.claude/projects/<project folder with each character that is not a letter or digit replaced by ->`. Every `*.jsonl` under it is read, subagent transcripts included. Sessions started in a subfolder of the repo are in another Claude Code folder, which the default does not read: give that folder with `--transcripts`.
+- Skipped transcripts: the first `cwd` of a transcript is the folder where its session started. When that folder does not belong to the project (it is not the project folder or below it, or a listed repo deeper down holds it), the transcript gives no row, also with `--transcripts`, and `collect` prints how many it skipped. A transcript with no `cwd` is read. With `--transcripts` and a project that is not listed, `collect` makes no `gh repo view` call, skips only the transcripts of other listed projects, and prints that it could not check the others against a project folder.
 - Role and issue come from the first prompt `ROLE=<role> ISSUE=<n>`. A transcript without it has issue null and role `orchestrator` (`/goal`), `planner` (`/stage-start`, `/agk:stage-start`) or `main`: the first user line that starts with `<command-name>/goal</command-name>` or a stage-start command tag decides.
-- Stage: `--stage`, else the stage of a run-record line of the issue, else the parent issue from `gh api repos/{owner}/{repo}/issues/<n>/parent` (read only, one call per issue), else null.
+- Stage: `--stage`, else the stage of a run-record line of the issue, else the parent issue from `gh api repos/<owner/name>/issues/<n>/parent` with the name from `--project` (read only, at most one call per issue), else null.
 - A step of a launch that is still running can be written before it is complete (its last tool results or its `duration_s` missing); a later run does not change a row that is already written.
 
 ## Codex QA attempts
@@ -27,7 +32,7 @@ This skill writes one row per step (assistant message) of each Claude Code launc
 `qa-codex` saves the whole Codex event stream (`codex exec --json` stdout) of each QA attempt that started the Codex process, also a failed one and the partial stream of a timeout. `collect` reads these files too:
 
 - `--codex-runs`: the stream folder. Default `$CODEX_RUNS_DIR`, else `$XDG_STATE_HOME/agent-graph-kit/codex-runs/`, else `~/.local/state/agent-graph-kit/codex-runs/`. Folder mode 0700, file mode 0600: a stream can hold command output and messages, so it stays private and local.
-- File name: `<project with / as __>-<issue>-<attempt start, UTC %Y%m%dT%H%M%S>.jsonl` (`-2`, `-3`, … before `.jsonl` for a second attempt in the same second). Only the files of `--project <owner/name>` are read; `--project` must be the `owner/name` form for them to match.
+- File name: `<project with / as __>-<issue>-<attempt start, UTC %Y%m%dT%H%M%S>.jsonl` (`-2`, `-3`, … before `.jsonl` for a second attempt in the same second). Only the files of `--project <owner/name>` are read (letter case ignored).
 - Retention: at each save, `qa-codex` deletes the `*.jsonl` files of the folder older than 90 days (modification time).
 - Rows: role `qa-codex`, `launch` the file name without `.jsonl`, `issue` and `time` (the attempt start) from the file name, `duration_s` and `model` null, the stage as for transcripts. One row per `command_execution` item (`tool` `["command_execution"]`, `target` the command cut to 300 characters, `result_chars` the output length, `is_error` for a non-zero exit code, tokens 0) and one per `turn.completed` (`input_tokens` and `context_tokens` the Codex `input_tokens`, `cache_read_tokens` the cached tokens, `cache_creation_tokens` the cache-write tokens). No row holds the command output or message text.
 - A missing stream folder gives no Codex rows and no error.
@@ -64,7 +69,7 @@ marimo and polars are not part of the setup (`/agk:setup` does not install them)
 - Running stage: the launches of the chosen stage with role, issue, start (first step time), run time, tokens so far and the last step (highest `seq`). A launch is active when its newest step time is at most 5 minutes before now. A Codex QA attempt counts as active only in the 5 minutes after its start, since its rows carry the attempt start as `time`.
 - Retry cases: a table with one row per case of `retry-cases.jsonl` (written by `cases.py`, in `$XDG_STATE_HOME/agent-graph-kit/`, else `~/.local/state/agent-graph-kit/`), with filters for project, stage, role, marker and tag. The role of a case is the word between `## ` and the first `:` of its marker (`## QA: FAIL` gives `QA`). Each row shows the criteria, failed lines, next markers, commit, changed files and lines, body edit, tokens per provider, seconds, and your current tag and note.
 - Tags: pick a case, write a free-text tag and a note, and save. There are no preset tags or causes; the tag filter offers the tags in use and "no tag". Each save appends one line `{case_id, tag, note, time}` (UTC) to the tag file `retry-tags.jsonl` in the same state folder, with mode 0600; the last line per case wins, so an empty tag and note clears the tag. A collect rewrites only the case file: tags stay, and a tag of a case that is no longer in the case file stays in the tag file but is not shown.
-- Refresh: the button runs `steps.py collect --project <chosen project>` in the current folder; with a chosen stage it then runs `cases.py collect --project <project> --repo-slug <project> --stage <stage>`, and the notebook reads the step rows, cases and tags again. With no stage chosen, no case collect runs. The stage list is read when the notebook opens or the project changes, so a refresh keeps the chosen stage. Opening or exporting the notebook runs no collect and writes no tag line.
+- Refresh: the button runs `steps.py collect --project <chosen project>`. It writes only rows of the chosen project: a listed project works from any folder, a project that is not listed only when the notebook runs in its repo. Else the collect exits 2, writes nothing, and the notebook shows the message. With a chosen stage it then runs `cases.py collect --project <project> --repo-slug <project> --stage <stage>`, and the notebook reads the step rows, cases and tags again. With no stage chosen, no case collect runs. The stage list is read when the notebook opens or the project changes, so a refresh keeps the chosen stage. Opening or exporting the notebook runs no collect and writes no tag line.
 
 ## Export settings
 

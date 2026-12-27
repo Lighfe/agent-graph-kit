@@ -13,8 +13,10 @@ This skill keeps the cost of every subagent launch after Claude Code deletes its
 2. Run the script from this skill's folder:
 
    ```bash
-   uv run --script "${CLAUDE_SKILL_DIR}/run_record.py" write --project <name> --stage <stage issue number> --issues <issues.json> --transcripts <transcript folder> [--codex-usage <codex-qa-usage.jsonl>] [--orchestrator-transcript <main-session transcript>] [--codex-runs <Codex stream folder>]
+   uv run --script "${CLAUDE_SKILL_DIR}/run_record.py" write --project <owner/name> --stage <stage issue number> --issues <issues.json> --transcripts <transcript folder> [--codex-usage <codex-qa-usage.jsonl>] [--orchestrator-transcript <main-session transcript>] [--codex-runs <Codex stream folder>]
    ```
+
+   `--project` must have the form `owner/name`. Any other form (for example only `name`) exits 2 and writes no line to any file: a second name would count as another project.
 
 3. The script writes the Claude lines, the Codex QA lines (with `--codex-usage`) and one line per issue (time and escalations). It prints how many lines it wrote. Running it again adds no second line.
 
