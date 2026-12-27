@@ -48,3 +48,19 @@ def test_docs_name_the_source_of_the_active_time():
                 if line.startswith("- Active time: ")]
     assert "all active time goes to" not in entry
     assert "no model request and no tool call" in entry and "background" in entry
+
+
+def test_docs_say_how_the_boards_find_the_role_of_a_tool_call():
+    # Issue #334: a tool_result has an agent_id but no agent_name, and its file path is only in tool_input
+    skill = (ROOT / "plugin/skills/monitor/SKILL.md").read_text()
+    living = _section((ROOT / "docs/specs/agent-graph-kit.md").read_text(), "## Monitoring stack (optional)")
+    for text in (_section(skill, "## Facts (`facts.py`)"), _section(skill, "## The live board"),
+                 _section(skill, "## The history board"), living):
+        assert "`agk_launch_agent`" in text
+    history = _section(skill, "## The history board")
+    assert "`tool_input`" in history and "query_source" not in history
+    (entry,) = [line for line in _section(skill, "## Checked on real data").splitlines()
+                if line.startswith("- Tool calls: ")]
+    assert "no tool calls" not in entry and "stays empty" not in entry
+    assert "`agent_id`" in entry and "docs/evidence/334-tool-calls-per-launch.md" in entry
+    assert (ROOT / "docs/evidence/334-tool-calls-per-launch.md").is_file()
