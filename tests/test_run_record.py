@@ -3,7 +3,10 @@
 import ast
 import importlib.util
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "plugin" / "skills" / "run-record" / "run_record.py"
@@ -588,3 +591,15 @@ def test_write_twice_adds_no_second_codex_step_row(tmp_path, monkeypatch):
     first = sorted(r["id"] for r in codex_step_rows())
     write_with_runs(tmp_path, monkeypatch, runs)
     assert sorted(r["id"] for r in codex_step_rows()) == first and len(first) == 2
+
+
+@pytest.mark.parametrize("project", ["quack-rl", "a/b/c", ""])
+def test_write_needs_owner_and_name(tmp_path, monkeypatch, capsys, project):
+    rec = tmp_path / "state" / "run-record.jsonl"
+    monkeypatch.setenv("RUN_RECORD_FILE", str(rec))
+    write(tmp_path / "tr" / "a.jsonl", [user("ROLE=pm ISSUE=5"), asst("m1", "claude-x", (1, 2, 3, 4), "2026-10-21T10:01:00.000Z")])
+    argv = ["write", "--project", project, "--stage", "9", "--issues", str(issues_file(tmp_path, [one_issue()])),
+            "--transcripts", str(tmp_path / "tr")]
+    assert rr.main(argv) == 2
+    assert "owner/name" in capsys.readouterr().err
+    assert not rec.exists() and not Path(os.environ["STEPS_FILE"]).exists()

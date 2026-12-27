@@ -17,6 +17,7 @@ SRC = ROOT / "plugin" / "skills" / "monitor" / "steps.py"
 RR_SRC = ROOT / "plugin" / "skills" / "run-record" / "run_record.py"
 FAKES = ROOT / "tests" / "fakes"
 FIXTURES = FAKES / "monitor"
+REAL_HOME = Path.home()  # read before the fixture below sets HOME
 
 
 def load(name, src):
@@ -28,6 +29,14 @@ def load(name, src):
 
 st = load("steps_under_test", SRC)
 rr = load("run_record_for_steps", RR_SRC)
+
+
+@pytest.fixture(autouse=True)
+def _own_home(tmp_path_factory, monkeypatch):
+    """No test reads the real project list, the real run record or the real `~/.claude` (issue #307)."""
+    base = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(base))
+    monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))
 
 
 # --- synthetic transcript lines ---------------------------------------------------------------
@@ -90,7 +99,10 @@ def collect(folder, *extra, project="o/r"):
 @pytest.fixture
 def fake_gh(tmp_path, monkeypatch):
     """Put the fake `gh` first on PATH; return the call log path and the FAKE_GH_API file."""
-    monkeypatch.setenv("PATH", f"{FAKES}{os.pathsep}{os.environ['PATH']}")
+    bin_dir = tmp_path / "bin"  # only the fake `gh`: collect calls the real `git`
+    bin_dir.mkdir()
+    (bin_dir / "gh").symlink_to(FAKES / "gh")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     calls = tmp_path / "gh-calls.jsonl"
     api = tmp_path / "gh-api.json"
     monkeypatch.setenv("FAKE_GH_CALLS", str(calls))
@@ -265,7 +277,7 @@ def test_stage_from_gh_parent_one_call_per_issue(tmp_path, fake_gh):
     rows = read_rows()
     assert {r["stage"] for r in rows if r["issue"] == 7} == {21}
     assert [r["stage"] for r in rows if r["issue"] is None] == [None]
-    assert gh_calls(calls) == [["api", "repos/{owner}/{repo}/issues/7/parent"]]
+    assert gh_calls(calls) == [["api", "repos/o/r/issues/7/parent"]]
 
 
 @pytest.mark.integration
@@ -385,24 +397,212 @@ def test_steps_path(tmp_path, monkeypatch):
 def test_default_transcripts_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     assert st.default_transcripts("/home/u/my_proj.v2") == tmp_path / "home" / ".claude" / "projects" / "-home-u-my-proj-v2"
-    monkeypatch.chdir(tmp_path)
-    expected = re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
-    assert st.default_transcripts() == tmp_path / "home" / ".claude" / "projects" / expected
+    # Claude Code names the folder after the resolved path, so `~` and a symlink in the list are resolved
+    repo = tmp_path / "home" / "repo"
+    repo.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(repo)
+    assert st.default_transcripts("~/repo/") == st.default_transcripts(tmp_path / "link") == claude_folder(repo)
 
 
-def test_default_folder_used_by_collect(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    work = tmp_path / "work"
-    work.mkdir()
-    monkeypatch.chdir(work)
-    folder = tmp_path / "home" / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(Path.cwd()))
-    write(folder / "s" / "subagents" / "a.jsonl", [user("ROLE=pm ISSUE=7"), asst("m1", [text("x")])])
-    assert st.main(["collect", "--project", "o/r", "--stage", "1"]) == 0
-    assert [r["id"] for r in read_rows()] == ["o/r:a:m1"]
+# --- the project of the transcripts (issue #307) ----------------------------------------------
+
+def claude_folder(repo):
+    """The Claude Code transcript folder of a repo folder, in the HOME of the test."""
+    return Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(repo))
+
+
+def make_repo(tmp_path, name, git=False):
+    repo = tmp_path / "repos" / name
+    repo.mkdir(parents=True)
+    if git:
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    return repo
+
+
+def write_list(*entries):
+    """Write `monitor-projects.json`: entries are (project, repo)."""
+    path = Path(os.environ["XDG_STATE_HOME"]) / "agent-graph-kit" / "monitor-projects.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([{"project": p, "repo": str(r)} for p, r in entries]))
+    return path
+
+
+def launch(path, cwd=None, issue=7):
+    """One launch with one message. `cwd` is on each line but the first, as the first line of a real
+    transcript can be a line without it."""
+    rows = [user(f"ROLE=engineer ISSUE={issue}"), asst("m1", [text("x")])]
+    if cwd is not None:
+        rows = [{"type": "summary"}] + [{**r, "cwd": str(cwd)} for r in rows]
+    return write(path, rows)
+
+
+def run_collect(project, *extra):
+    return st.main(["collect", "--project", project, *extra])
+
+
+def launches():
+    return sorted(r["launch"] for r in read_rows())
+
+
+@pytest.fixture
+def two_projects(tmp_path, monkeypatch):
+    """Two listed projects with one transcript each; the current folder is the repo of A."""
+    a, b = make_repo(tmp_path, "a"), make_repo(tmp_path, "b")
+    write_list(("Synth/a", a), ("Synth/b", b))
+    launch(claude_folder(a) / "launch-a.jsonl", a)
+    launch(claude_folder(b) / "launch-b.jsonl", b)
+    monkeypatch.chdir(a)
+    return a, b
+
+
+@pytest.mark.integration
+def test_collect_for_b_in_the_folder_of_a_writes_only_b(two_projects, fake_gh):
+    """The case of the bug: the same issue number in two projects, with different parent stages."""
+    calls, api = fake_gh
+    api.write_text(json.dumps({"parent": {"Synth/a": {"7": {"number": 10}}, "Synth/b": {"7": {"number": 20}}}}))
+    assert run_collect("Synth/b") == 0
+    assert [(r["project"], r["launch"], r["stage"]) for r in read_rows()] == [("Synth/b", "launch-b", 20)]
+    assert gh_calls(calls) == [["api", "repos/Synth/b/issues/7/parent"]]
+
+
+def test_listed_project_ignores_letter_case_and_keeps_the_listed_spelling(two_projects):
+    assert run_collect("sYNTH/B", "--stage", "1") == 0
+    assert [(r["project"], r["id"]) for r in read_rows()] == [("Synth/b", "Synth/b:launch-b:m1")]
+
+
+def test_letter_case_of_run_record_lines_and_stream_files(two_projects, tmp_path, monkeypatch):
+    record = tmp_path / "rec.jsonl"
+    monkeypatch.setenv("RUN_RECORD_FILE", str(record))
+    write(record, [{"project": "synth/B", "issue": 7, "stage": 5}])
+    write(tmp_path / "runs" / "synth__B-7-20261104T090807.jsonl", [turn()])
+    assert run_collect("Synth/b", "--codex-runs", str(tmp_path / "runs")) == 0
+    assert [(r["project"], r["role"], r["stage"]) for r in read_rows()] == [
+        ("Synth/b", "engineer", 5), ("Synth/b", CODEX_ROLE, 5)]
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["default folder", "--transcripts"])
+def test_listed_project_skips_transcripts_of_other_folders(two_projects, tmp_path, capsys, given):
+    a, b = two_projects
+    folder = tmp_path / "tr" if given else claude_folder(b)
+    launch(folder / "in-b.jsonl", b)
+    launch(folder / "below-b.jsonl", b / "sub" / "dir")
+    launch(folder / "in-a.jsonl", a)
+    launch(folder / "sibling.jsonl", f"{b}-other")  # the same start of the path, another folder
+    launch(folder / "no-cwd.jsonl")
+    assert run_collect("Synth/b", "--stage", "1", *(["--transcripts", str(folder)] if given else [])) == 0
+    assert launches() == sorted(["in-b", "below-b", "no-cwd"] + ([] if given else ["launch-b"]))
+    assert "Skipped 2 transcripts" in capsys.readouterr().out
+
+
+def test_the_first_cwd_decides(two_projects):
+    a, b = two_projects
+    rows = [user("ROLE=pm ISSUE=7"), asst("m1", [text("x")])]
+    write(claude_folder(b) / "from-b.jsonl", [{**rows[0], "cwd": str(b)}, {**rows[1], "cwd": str(a)}])
+    write(claude_folder(b) / "from-a.jsonl", [{**rows[0], "cwd": str(a)}, {**rows[1], "cwd": str(b)}])
+    assert run_collect("Synth/b", "--stage", "1") == 0
+    assert launches() == ["from-b", "launch-b"]
+
+
+def test_deepest_listed_folder_wins(two_projects, capsys):
+    a, b = two_projects
+    inner = b / "inner"
+    write_list(("Synth/a", a), ("Synth/b", b), ("Synth/inner", inner))
+    launch(claude_folder(b) / "in-inner.jsonl", inner)
+    assert run_collect("Synth/b", "--stage", "1") == 0
+    assert launches() == ["launch-b"]
+    assert "Skipped 1 transcript " in capsys.readouterr().out
+
+
+@pytest.mark.integration
+def test_no_parent_read_for_a_skipped_transcript(two_projects, fake_gh):
+    a, b = two_projects
+    launch(claude_folder(b) / "in-a.jsonl", a, issue=99)
+    assert run_collect("Synth/b") == 0
+    assert gh_calls(fake_gh[0]) == [["api", "repos/Synth/b/issues/7/parent"]]
+
+
+REPO_VIEW = ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("listing", [None, "not json", '{"project": "Synth/c"}', "[1, {}]", "other project"])
+@pytest.mark.parametrize("sub", ["", "sub/dir"], ids=["top folder", "subfolder"])
+def test_project_not_listed_in_its_own_repo(tmp_path, monkeypatch, fake_gh, capsys, listing, sub):
+    calls, api = fake_gh
+    api.write_text(json.dumps({"repo_view": "Synth/c"}))
+    repo = make_repo(tmp_path, "c", git=True)
+    other = make_repo(tmp_path, "other")
+    path = write_list(("Synth/other", other))
+    if listing is None:
+        path.unlink()
+    elif listing != "other project":
+        path.write_text(listing)
+    launch(claude_folder(repo) / "in-c.jsonl", repo)
+    launch(claude_folder(repo) / "in-other.jsonl", other)
+    launch(claude_folder(repo) / "no-cwd.jsonl")
+    (repo / sub).mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(repo / sub)
+    assert run_collect("synth/C", "--stage", "1") == 0
+    assert launches() == ["in-c", "no-cwd"]
+    assert "Skipped 1 transcript " in capsys.readouterr().out
+    assert gh_calls(calls) == [REPO_VIEW]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("answer", ["Synth/a", None], ids=["another project", "gh fails"])
+def test_project_not_listed_and_not_the_current_folder_writes_nothing(tmp_path, monkeypatch, fake_gh, capsys, answer):
+    _, api = fake_gh
+    api.write_text(json.dumps({"repo_view": answer} if answer else {}))
+    repo = make_repo(tmp_path, "a", git=True)
+    launch(claude_folder(repo) / "in-a.jsonl", repo)
+    write(tmp_path / "runs" / "Synth__c-7-20261104T090807.jsonl", [turn()])
+    monkeypatch.chdir(repo)
+    assert run_collect("Synth/c", "--stage", "1", "--codex-runs", str(tmp_path / "runs")) == 2
+    assert not steps_file().exists()
+    err = capsys.readouterr().err
+    for part in ("--project Synth/c", str(repo), "board.py up", "--transcripts"):
+        assert part in err
+    assert answer is None or answer in err
+
+
+@pytest.mark.integration
+def test_transcripts_with_a_project_that_is_not_listed(two_projects, tmp_path, fake_gh, capsys):
+    calls, _ = fake_gh
+    a, _ = two_projects
+    launch(tmp_path / "tr" / "in-a.jsonl", a)
+    launch(tmp_path / "tr" / "elsewhere.jsonl", tmp_path / "repos" / "c")
+    launch(tmp_path / "tr" / "no-cwd.jsonl")
+    assert run_collect("Synth/c", "--stage", "1", "--transcripts", str(tmp_path / "tr")) == 0
+    assert launches() == ["elsewhere", "no-cwd"]
+    assert gh_calls(calls) == []
+    out = capsys.readouterr().out
+    assert "Skipped 1 transcript " in out and "could not check" in out
+
+
+@pytest.mark.integration
+def test_one_parent_read_for_transcripts_and_streams(two_projects, tmp_path, fake_gh):
+    calls, api = fake_gh
+    api.write_text(json.dumps({"parent": {"Synth/b": {"7": {"number": 20}}}}))
+    write(tmp_path / "runs" / "Synth__b-7-20261104T090807.jsonl", [turn()])
+    assert run_collect("Synth/b", "--codex-runs", str(tmp_path / "runs")) == 0
+    assert [(r["role"], r["stage"]) for r in read_rows()] == [("engineer", 20), (CODEX_ROLE, 20)]
+    assert gh_calls(calls) == [["api", "repos/Synth/b/issues/7/parent"]]
+
+
+@pytest.mark.parametrize("project", ["quack-rl", "a/b/c", "", "/b", "a/", "a b/c"])
+def test_collect_needs_owner_and_name(tmp_path, capsys, project):
+    two_launches(tmp_path)
+    assert collect(tmp_path / "tr", "--stage", "1", project=project) == 2
+    assert "owner/name" in capsys.readouterr().err
+    assert not steps_file().exists()
+
+
+def test_project_form_is_the_one_of_the_project_list():
+    assert rr.PROJECT_RE.pattern == st.otel_headers.SLUG.pattern
 
 
 def test_conftest_keeps_steps_out_of_real_state_dir():
-    real = Path.home() / ".local" / "state" / "agent-graph-kit" / "steps.jsonl"
+    real = REAL_HOME / ".local" / "state" / "agent-graph-kit" / "steps.jsonl"
     assert os.environ.get("STEPS_FILE") and Path(os.environ["STEPS_FILE"]) != real
 
 
@@ -675,5 +875,5 @@ def test_reader_matches_the_writer_file_name(tmp_path, monkeypatch):
 
 
 def test_conftest_keeps_codex_runs_out_of_real_state_dir():
-    real = Path.home() / ".local" / "state" / "agent-graph-kit" / "codex-runs"
+    real = REAL_HOME / ".local" / "state" / "agent-graph-kit" / "codex-runs"
     assert os.environ.get("CODEX_RUNS_DIR") and Path(os.environ["CODEX_RUNS_DIR"]) != real

@@ -7,10 +7,19 @@ and one per command and per turn of each Codex QA attempt (issue #268).
 
   uv run --script steps.py collect --project <owner/name> [--transcripts <folder>] [--codex-runs <folder>] [--stage <n>]
 
+Writes only rows of launches of `--project`, whatever the current folder is (issue #307). The project
+folder is the `repo` of the project in `monitor-projects.json`; for a project that is not listed it is
+the git repo of the current folder, when `gh repo view` names the same project. Without `--transcripts`
+the transcripts come from the Claude Code folder of the project folder. A transcript whose first `cwd`
+is not in the project folder is skipped. With `--transcripts` and a project that is not listed, only the
+transcripts of other listed projects are skipped. When the project folder is not known and there is no
+`--transcripts`, or `--project` is not `owner/name`, it writes nothing and exits 2.
+
 Reads the transcripts as they are, also while a launch still writes to them. Writes no prompt,
 thinking or tool output text: only sizes, names, paths and the cut Bash command. The only network
-call is the read-only `gh` parent read for the stage, at most once per issue per run, and only when
-neither `--stage` nor a run-record line gives the stage. Spec: docs/specs/2026-11-04-kit-monitoring.md, Part 1
+calls are read-only `gh` calls: `gh repo view` as above, and the parent read in the repo of `--project`
+for the stage, at most once per issue per run, and only when neither `--stage` nor a run-record line
+gives the stage. Spec: docs/specs/2026-11-04-kit-monitoring.md, Part 1
 """
 
 import argparse
@@ -51,42 +60,119 @@ def command_names(content):
                 yield m.group(1)
 
 
-def _load_run_record():
-    """The run-record script of the sibling skill folder: the shared transcript reading (issue #263)."""
-    src = Path(__file__).resolve().parent.parent / "run-record" / "run_record.py"
-    spec = importlib.util.spec_from_file_location("agk_run_record", src)
+def _load(name, *parts):
+    """A script of this plugin's `skills` folder as a module."""
+    src = Path(__file__).resolve().parent.parent.joinpath(*parts)
+    spec = importlib.util.spec_from_file_location(name, src)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-rr = _load_run_record()
+rr = _load("agk_run_record", "run-record", "run_record.py")  # the shared transcript reading (issue #263)
+otel_headers = _load("agk_otel_headers", "monitor", "otel_headers.py")  # the folder match of the project list
+
+
+def state_dir():
+    state = os.environ.get("XDG_STATE_HOME")
+    base = Path(state) if state else Path.home() / ".local" / "state"
+    return base / "agent-graph-kit"
 
 
 def steps_path():
     env = os.environ.get("STEPS_FILE")
-    if env:
-        return Path(env)
-    state = os.environ.get("XDG_STATE_HOME")
-    base = Path(state) if state else Path.home() / ".local" / "state"
-    return base / "agent-graph-kit" / "steps.jsonl"
+    return Path(env) if env else state_dir() / "steps.jsonl"
 
 
 def codex_runs_dir():
     """The folder of the Codex event streams that the QA launcher saves (the same rule as
     `codex_runs_dir()` in `codex_exec.py`)."""
     env = os.environ.get("CODEX_RUNS_DIR")
-    if env:
-        return Path(env)
-    state = os.environ.get("XDG_STATE_HOME")
-    base = Path(state) if state else Path.home() / ".local" / "state"
-    return base / "agent-graph-kit" / "codex-runs"
+    return Path(env) if env else state_dir() / "codex-runs"
 
 
-def default_transcripts(cwd=None):
-    """`~/.claude/projects/<current dir with each character that is not a letter or digit replaced by ->`."""
-    name = re.sub(r"[^A-Za-z0-9]", "-", str(cwd or Path.cwd()))
+def default_transcripts(repo):
+    """`~/.claude/projects/<repo folder with each character that is not a letter or digit replaced by ->`."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(os.path.expanduser(repo)))
     return Path.home() / ".claude" / "projects" / name
+
+
+# --- the project folder (issue #307) ------------------------------------------------------------
+
+def listed_projects():
+    """The usable entries of the project list that `board.py up` writes; [] when there is no usable list."""
+    try:
+        entries = json.loads((state_dir() / otel_headers.LIST_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("repo"), str) and e["repo"]
+            and isinstance(e.get("project"), str) and otel_headers.SLUG.fullmatch(e["project"])
+            ] if isinstance(entries, list) else []
+
+
+def _output(*cmd):
+    """The stripped stdout of a command in the current folder, or None when it fails or prints nothing."""
+    import subprocess
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return (res.stdout.strip() or None) if res.returncode == 0 else None
+
+
+def same_project(a, b):
+    return isinstance(a, str) and a.lower() == b.lower()
+
+
+def project_scope(project, transcripts):
+    """Return (project, transcript folder, entries, checked) for `--project` and `--transcripts`.
+
+    `project` has the spelling of the list, or of GitHub for the repo of the current folder. `entries` are
+    the folders to match a transcript against. `checked` is False when the folder of the project is not
+    known (`--transcripts` with a project that is not listed). Raise ValueError when no folder is known."""
+    entries = listed_projects()
+    entry = next((e for e in entries if same_project(e["project"], project)), None)
+    if entry is None and transcripts:
+        return project, Path(transcripts), entries, False
+    if entry is None:
+        current = _output("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner")
+        if not same_project(current, project):
+            found = f"is the repo of {current}" if current else "has no repo that `gh repo view` can name"
+            raise ValueError(
+                f"no folder is known for --project {project}: it is not in the project list "
+                f"{state_dir() / otel_headers.LIST_NAME}, and the current folder {Path.cwd()} {found}. Nothing "
+                "written. Run it in the project's folder, add the project with `board.py up` in that folder, "
+                "or give --transcripts <folder>")
+        entry = {"project": current, "repo": _output("git", "rev-parse", "--show-toplevel") or str(Path.cwd())}
+        entries = [entry, *entries]  # first: it wins over a listed entry with the same folder
+    folder = Path(transcripts) if transcripts else default_transcripts(entry["repo"])
+    return entry["project"], folder, entries, True
+
+
+def first_cwd(path):
+    """The first `cwd` of a transcript (the folder where the session started), or None."""
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("cwd"), str) and d["cwd"]:
+                    return d["cwd"]
+    except OSError:
+        pass
+    return None
+
+
+def in_scope(path, project, entries, checked):
+    """True when the transcript counts for the project: its session folder belongs to the project or,
+    when the project folder is not known, to no other listed project. No `cwd` counts too."""
+    cwd = first_cwd(path)
+    if cwd is None:
+        return True
+    owner = otel_headers.project_for(cwd, entries)
+    return same_project(owner, project) if checked else owner is None
 
 
 def kit_doc(path):
@@ -223,11 +309,11 @@ def _int(value):
 
 def stream_files(folder, project):
     """[(path, issue, attempt start)] of the stream files of one project, read from the file names."""
-    prefix = project.replace("/", "__")
+    prefix = project.replace("/", "__").lower()
     out = []
     for path in sorted(Path(folder).glob("*.jsonl")):
         name = path.name
-        if not name.startswith(prefix) or not path.is_file():
+        if not name.lower().startswith(prefix) or not path.is_file():
             continue
         m = STREAM_NAME_RE.fullmatch(name[len(prefix):])
         if not m:
@@ -346,16 +432,16 @@ def record_stages(project):
     out = {}
     records = rr.read_records(rr.record_path()) or []
     for d in records:
-        if d.get("project") == project and isinstance(d.get("issue"), int) and isinstance(d.get("stage"), int):
+        if same_project(d.get("project"), project) and isinstance(d.get("issue"), int) and isinstance(d.get("stage"), int):
             out.setdefault(d["issue"], d["stage"])
     return out
 
 
-def gh_parent(issue):
-    """The parent issue number from `gh` (read only), or None on any failure."""
+def gh_parent(project, issue):
+    """The parent issue number in the repo of the project from `gh` (read only), or None on any failure."""
     import subprocess
     try:
-        res = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{issue}/parent"],
+        res = subprocess.run(["gh", "api", f"repos/{project}/issues/{issue}/parent"],
                              capture_output=True, text=True, timeout=30)
         if res.returncode != 0:
             return None
@@ -378,24 +464,41 @@ def stage_lookup(project, stage):
         if issue in known:
             return known[issue]
         if issue not in cache:
-            cache[issue] = gh_parent(issue)
+            cache[issue] = gh_parent(project, issue)
         return cache[issue]
     return lookup
 
 
 def collect(args):
-    folder = Path(args.transcripts) if args.transcripts else default_transcripts()
+    try:
+        error = rr.project_error(args.project)
+        if error:
+            raise ValueError(error)
+        project, folder, entries, checked = project_scope(args.project, args.transcripts)
+    except ValueError as e:
+        print(f"steps: {e}", file=sys.stderr)
+        return 2
     runs = Path(args.codex_runs) if args.codex_runs else codex_runs_dir()
-    stage_of = stage_lookup(args.project, args.stage)
+    stage_of = stage_lookup(project, args.stage)
     rows = []
     if folder.is_dir():
+        skipped = 0
         for path in sorted(folder.rglob("*.jsonl")):
-            rows += launch_rows(path, args.project, stage_of)
+            if in_scope(path, project, entries, checked):
+                rows += launch_rows(path, project, stage_of)
+            else:
+                skipped += 1
+        if not checked:
+            print(f"{project} is not in the project list, so collect could not check the transcripts against a "
+                  "project folder; it skips only those of other listed projects")
+        if skipped:
+            print(f"Skipped {skipped} transcript{'s' if skipped > 1 else ''} of sessions in a folder that does not "
+                  f"belong to {project}")
     else:
         print(f"No transcript folder: {folder}; no transcript step rows")
     if runs.is_dir():  # a missing stream folder gives no Codex rows and no error
-        for path, issue, start in stream_files(runs, args.project):
-            rows += codex_rows(path, issue, start, args.project, stage_of)
+        for path, issue, start in stream_files(runs, project):
+            rows += codex_rows(path, issue, start, project, stage_of)
     if not rows and not folder.is_dir():
         return 0
     written = append_rows(rows)
@@ -407,8 +510,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect", help="append the step rows of every transcript of a folder")
-    c.add_argument("--project", required=True)
-    c.add_argument("--transcripts", help="transcript folder; default: the Claude Code folder of the current dir")
+    c.add_argument("--project", required=True, help="owner/name")
+    c.add_argument("--transcripts", help="transcript folder; default: the Claude Code folder of the project folder "
+                   "(from monitor-projects.json, else the current repo when it is the project)")
     c.add_argument("--codex-runs", help="folder of the Codex QA event streams; default: $CODEX_RUNS_DIR, "
                    "else $XDG_STATE_HOME/agent-graph-kit/codex-runs, else ~/.local/state/agent-graph-kit/codex-runs")
     c.add_argument("--stage", type=int)

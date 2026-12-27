@@ -4,7 +4,7 @@
 # ///
 """Write the run record: one JSON line per Claude subagent launch and model (issue #242).
 
-  uv run --script run_record.py write --project <name> --stage <n> --issues <issues.json> --transcripts <folder>
+  uv run --script run_record.py write --project <owner/name> --stage <n> --issues <issues.json> --transcripts <folder>
       [--codex-runs <folder>]
 
 Reads local files only and calls no network. It appends to the record file and writes no prompt
@@ -26,6 +26,7 @@ FIELDS = ("v", "id", "project", "stage", "issue", "role", "provider", "model", "
 USAGE_FIELDS = (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
                 ("cache_creation_tokens", "cache_creation_input_tokens"),
                 ("cache_read_tokens", "cache_read_input_tokens"))
+PROJECT_RE = re.compile(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+")  # the form of the project list (`otel_headers.py`)
 PROMPT_RE = re.compile(r"ROLE=(\S+)\s+ISSUE=(\d+)")
 LAUNCH_RE = re.compile(r"^## Launch: (\S+)")
 # The first value is a guess: the writer runs before the orchestrator writes its report and final
@@ -54,6 +55,14 @@ def record_path():
 def limits_path():
     env = os.environ.get("RUN_RECORD_LIMITS_FILE")
     return Path(env) if env else record_path().parent / "run-record-limits.jsonl"
+
+
+def project_error(project):
+    """The message for a `--project` that is not of the form owner/name, else None. A row under another
+    name would count as a project of its own (issue #307)."""
+    if PROJECT_RE.fullmatch(project):
+        return None
+    return f"--project must have the form owner/name, got {project!r}; nothing written"
 
 
 def role_group(role):
@@ -477,7 +486,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     w = sub.add_parser("write", help="append the Claude subagent lines of a stage")
-    w.add_argument("--project", required=True)
+    w.add_argument("--project", required=True, help="owner/name")
     w.add_argument("--stage", type=int, required=True)
     w.add_argument("--issues", required=True, help="JSON file: gh issue view --json number,comments,closedAt,labels")
     w.add_argument("--transcripts", required=True, help="folder of Claude Code subagent transcripts")
@@ -495,6 +504,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "limit":
         return write_limit(args)
+    error = project_error(args.project)
+    if error:
+        print(f"run_record: {error}", file=sys.stderr)
+        return 2
     issues = load_issues(args.issues)
     lines, step_paths = [], []
     if Path(args.transcripts).is_dir():
