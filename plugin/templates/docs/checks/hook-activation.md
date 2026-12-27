@@ -4,7 +4,7 @@ This document is optional background. You do not need it to start a project. The
 
 ## The three hooks
 
-The hooks are registered in `.claude/settings.json` and apply from the next tool call after that file is in place.
+In a plugin project, the `agk` plugin registers the hooks (in its `hooks.json`). In the kit repo (agent-graph-kit), `.claude/settings.json` registers them. In both cases they apply from the next tool call after the registration is in place.
 
 - **Guard hook** (`guard.py`, a `PreToolUse` hook with the matcher `Agent|Bash|SendMessage`). It checks every launch of a role, every `SendMessage` continuation, the `qa-codex` call and the `gh issue close` call against the state of the issue. Its G8 check also denies Bash commands that may write to the settings files `settings*.json` (and to `.claude/` paths with a glob character). A call that breaks a rule is denied before it runs, and the deny message tells why.
 - **Not-started hook** (`not_started.py`, a `PermissionDenied` hook). When Claude Code or the Auto mode classifier denies a guarded launch before it ran, this hook posts `## Launch not started: …` on the issue. A launch that did not start is not a pending launch and not a return.
