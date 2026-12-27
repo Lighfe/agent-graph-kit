@@ -3,14 +3,14 @@
 The QA sandbox has no Docker and no `promtool`. The checks that need Docker were run by the engineer and are
 recorded here. QA reads this file and does not repeat them.
 
-- Checked commit: `12e2e79f2333a8aa6fc537efdeffa9a2ea736000` (`facts.py`, the rules and the boards)
+- Checked commit: `af286e1ca8ec6e5eb7e827903b3f2e20509daf30` (`facts.py`, the rules and the boards)
 - Date: 2026-12-27
 - Images: the pinned images of `compose.yaml`
 
 After the checked commit only docs and tests change, so this command prints nothing:
 
 ```
-git diff --stat 12e2e79f2333a8aa6fc537efdeffa9a2ea736000 HEAD -- plugin/skills/monitor/facts.py plugin/skills/monitor/otel plugin/skills/monitor/grafana
+git diff --stat af286e1ca8ec6e5eb7e827903b3f2e20509daf30 HEAD -- plugin/skills/monitor/facts.py plugin/skills/monitor/otel plugin/skills/monitor/grafana
 ```
 
 This file holds no e-mail, account id, organization id, user id, session id, command text or file path from the
@@ -27,7 +27,7 @@ Full output:
 ```
   SUCCESS
 
-<testsuites><testsuite name="/r/agk_test.yaml" tests="21" failures="0" errors="0" skipped="0" timestamp="2026-12-27T15:16:20"><testcase name="tokens_go_to_marker_issue"></testcase><testcase name="active_subagent_with_marker"></testcase><testcase name="active_orchestrator_next_to_a_subagent"></testcase><testcase name="codex_cached_input_split"></testcase><testcase name="stage_level_without_issue"></testcase><testcase name="no_marker_keeps_data"></testcase><testcase name="active_no_marker_keeps_data"></testcase><testcase name="active_long_tool_call_in_full"></testcase><testcase name="active_first_value_and_quiet_minutes"></testcase><testcase name="active_restart_with_a_new_run"></testcase><testcase name="active_restart_with_a_new_run_and_a_higher_value"></testcase><testcase name="active_restart_in_the_same_series"></testcase><testcase name="active_pause_without_restart"></testcase><testcase name="active_codex_next_to_claude"></testcase><testcase name="active_codex_at_most_60"></testcase><testcase name="tokens_restart_lower_value_after_pause"></testcase><testcase name="tokens_restart_higher_value_after_pause"></testcase><testcase name="tokens_short_pause_is_no_restart"></testcase><testcase name="tokens_restart_fall_without_pause"></testcase><testcase name="codex_restart_after_pause"></testcase><testcase name="runaway_issue_sum_after_restarts"></testcase></testsuite></testsuites>
+<testsuites><testsuite name="/r/agk_test.yaml" tests="21" failures="0" errors="0" skipped="0" timestamp="2026-12-27T15:44:32"><testcase name="tokens_go_to_marker_issue"></testcase><testcase name="active_subagent_with_marker"></testcase><testcase name="active_orchestrator_next_to_a_subagent"></testcase><testcase name="codex_cached_input_split"></testcase><testcase name="stage_level_without_issue"></testcase><testcase name="no_marker_keeps_data"></testcase><testcase name="active_no_marker_keeps_data"></testcase><testcase name="active_long_tool_call_in_full"></testcase><testcase name="active_first_value_and_quiet_minutes"></testcase><testcase name="active_restart_with_a_new_run"></testcase><testcase name="active_restart_with_a_new_run_and_a_higher_value"></testcase><testcase name="active_restart_in_the_same_series"></testcase><testcase name="active_pause_without_restart"></testcase><testcase name="active_codex_next_to_claude"></testcase><testcase name="active_codex_at_most_60"></testcase><testcase name="tokens_restart_lower_value_after_pause"></testcase><testcase name="tokens_restart_higher_value_after_pause"></testcase><testcase name="tokens_short_pause_is_no_restart"></testcase><testcase name="tokens_restart_fall_without_pause"></testcase><testcase name="codex_restart_after_pause"></testcase><testcase name="runaway_issue_sum_after_restarts"></testcase></testsuite></testsuites>
 EXIT: 0
 ```
 
@@ -76,61 +76,64 @@ Output of `replay.py`:
 ```
 own/real-gaps [{"issue": 900, "launch": "pm-1", "wall": 201.0, "union": 200.5, "events": 49}, {"issue": 900, "launch": "engineer-1", "wall": 835.3, "union": 595.7, "events": 78}, {"issue": 900, "launch": "qa-1", "wall": 273.7, "union": 273.1, "events": 29}, {"issue": 901, "launch": "pm-1", "wall": 103.7, "union": 103.3, "events": 29}]
 own/launches [{"issue": 910, "launch": "pm-1", "wall": 112.9, "union": 112.3, "events": 28}, {"issue": 910, "launch": "engineer-1", "wall": 960.1, "union": 950.9, "events": 84}, {"issue": 910, "launch": "qa-1", "wall": 273.7, "union": 273.1, "events": 29}]
-start 14:59:07
-end 15:29:48
+start 15:44:32
+end 16:15:12
 ```
 
 Launches (output of `measure.py`, first part):
 
-time of the queries (UTC): 2026-12-27 15:32:24
-
+time of the queries (UTC): 2026-12-27 16:17:47
 
 QUERY (panel "Launches of this stage", column active time): sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/launches",stage="72",issue!="",role!="orchestrator"}[1h]))
 
 | issue | launch | role on the board | wall-clock s | union s | active s | difference s | limit s | in limit |
 |---|---|---|---|---|---|---|---|---|
 | 910 | pm-1 | pm | 112.9 | 112.3 | 112.3 | +0.0 | 15.0 | yes |
-| 910 | engineer-1 | engineer | 960.1 | 950.9 | 943.8 | -7.1 | 95.1 | yes |
+| 910 | engineer-1 | engineer | 960.1 | 950.9 | 950.9 | +0.0 | 95.1 | yes |
 | 910 | qa-1 | qa-claude | 273.7 | 273.1 | 273.1 | +0.0 | 27.3 | yes |
 
-other rows (role, launch: s): {'910 engineer, pm-1': 7.1}
+other rows (role, launch: s): none
 
 QUERY: sum by (role) (sum_over_time(agk:active_seconds:1m{agk_project="own/launches"}[1h]))
   {'pm': 112.3, 'engineer': 950.9, 'qa-claude': 273.1}
 
 QUERY: min(min_over_time(agk:active_seconds:1m{agk_project="own/launches"}[1h]))
-  4.050999999999931
-
+  5.783000000000001
 
 QUERY (panel "Launches of this stage", column active time): sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!="",role!="orchestrator"}[1h]))
 
 | issue | launch | role on the board | wall-clock s | union s | active s | difference s | limit s | in limit |
 |---|---|---|---|---|---|---|---|---|
-| 900 | pm-1 | pm | 201.0 | 200.5 | 199.3 | -1.2 | 20.1 | yes |
-| 900 | engineer-1 | engineer | 835.3 | 595.7 | 576.7 | -19.0 | 59.6 | yes |
-| 900 | qa-1 | qa-claude | 273.7 | 273.1 | 269.6 | -3.5 | 27.3 | yes |
-| 901 | pm-1 | pm | 103.7 | 103.3 | 103.3 | -0.0 | 15.0 | yes |
+| 900 | pm-1 | pm | 201.0 | 200.5 | 174.4 | -26.1 | 20.1 | NO |
+| 900 | engineer-1 | engineer | 835.3 | 595.7 | 595.7 | +0.0 | 59.6 | yes |
+| 900 | qa-1 | qa-claude | 273.7 | 273.1 | 273.1 | +0.0 | 27.3 | yes |
+| 901 | pm-1 | pm | 103.7 | 103.3 | 99.2 | -4.1 | 15.0 | yes |
 
-other rows (role, launch: s): {'900 engineer, pm-1': 18.2, '901 qa-claude, pm-1': 3.6}
+other rows (role, launch: s): {'900 pm, engineer-1': 20.8, '900 pm, qa-1': 4.1}
 
 QUERY: sum by (role) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps"}[1h]))
-  {'orchestrator': 64.9, 'pm': 302.5, 'engineer': 595.0, 'qa-claude': 273.1}
+  {'orchestrator': 62.9, 'pm': 303.8, 'engineer': 595.7, 'qa-claude': 273.1}
 
 QUERY: min(min_over_time(agk:active_seconds:1m{agk_project="own/real-gaps"}[1h]))
-  1.3059999999999992
-
+  0.036999999999999034
 
 What it shows:
 
-- Every launch is under its own role, none under `other`, and inside the limit
-- The seconds per role are the same as the union: 112.3 of 112.3 s (pm), 950.9 of 950.9 s (engineer) and 273.1 of
-  273.1 s (qa-claude) in `own/launches`; 302.5 of 303.8 s, 595.0 of 595.7 s and 273.1 of 273.1 s in `own/real-gaps`.
-  `own/launches` has no orchestrator events and misses nothing; the 2 s in `own/real-gaps` fit the rule that a stretch
-  stays with the role counted first (the orchestrator worked next to the launches there)
-- The differences per launch come from the marker, not from the seconds: the rule gives all seconds of one minute to
-  the marker of that minute. Around the change from one launch to the next, some seconds get the launch of the other
-  one (18.2 s and 3.6 s in `own/real-gaps`, 7.1 s in `own/launches`). They are the "other rows". In
-  `own/real-gaps`, 3.6 s of the QA launch on issue 900 went to issue 901, as the next launch began 19 s later
+- The seconds per role are the union: 112.3 of 112.3 s (pm), 950.9 of 950.9 s (engineer) and 273.1 of 273.1 s
+  (qa-claude) in `own/launches`; 303.8 of 303.8 s, 595.7 of 595.7 s and 273.1 of 273.1 s in `own/real-gaps`. None is
+  under `other`
+- `own/launches`, one PM, one engineer and one `qa-engineer` launch with 3 minutes between them: each launch is inside
+  the limit, with a difference of 0.0 s
+- `own/real-gaps`: three of the four launches are inside the limit. **The PM launch of issue 900 is not: 174.4 of
+  200.5 s, 26.1 s less, with a limit of 20.1 s.** Its seconds are counted, under the role `pm`, but not all in its row:
+  - 20.8 s went to `engineer-1`. The engineer launch began 11 s after the PM launch ended, and the rule gives all
+    seconds of one minute to the marker at the end of that minute
+  - 5.4 s have no issue and no launch: they were recorded before the marker of the first launch reached Prometheus
+    (GitHub is read every 30 s)
+  - In the same way 4.1 s of the PM launch of issue 901 went to `qa-1`
+- So a launch that follows another one within about a minute can lose up to about a minute to its neighbour. How much
+  depends on where the minute of the rule falls: a run of the commit `12e2e79` on the same events had 18.2 s, 7.1 s and
+  3.6 s in the wrong row, and every launch inside the limit. Clean rows per launch are issue #335
 - No sample is below 0
 
 ## (c) The query of each panel, in the same run
@@ -141,19 +144,18 @@ in "Launches of this stage" need three other stages of data, so B has no data an
 ```
 PANEL live.json "Now", query C, instant
   sum(sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps"}[1h]) * on (agk_project, stage, issue, role, launch) agk_marker{agk_project="own/real-gaps"})
-  -> {} 103.3
+  -> {} 99.2
 
 PANEL live.json "Active time per issue, by role", query A, instant
   (sum by (issue, role) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!=""}[1h])) * on (issue) group_left (slot) label_join(label_replace(label_replace(label_replace(agk_issue_info{agk_project="own/real-gaps",stage="71"},"ord","0$1","order","^(\\d)$"),"ord","$1","order","^(\\d\\d+)$"),"short","$1","title","^(.{0,20}).*"),"slot"," · ","ord","issue","short")) or (label_replace(label_join(label_replace(label_replace(label_replace(agk_issue_info{agk_project="own/real-gaps",stage="71"},"ord","0$1","order","^(\\d)$"),"ord","$1","order","^(\\d\\d+)$"),"short","$1","title","^(.{0,20}).*"),"slot"," · ","ord","issue","short") * 0, "role", "pending", "", "") unless on (issue) sum by (issue) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!=""}[1h]))) or label_replace(sum by (issue) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!=""}[1h])) * on (issue) group_left (slot) label_join(label_replace(label_replace(label_replace(agk_issue_info{agk_project="own/real-gaps",stage="71"},"ord","0$1","order","^(\\d)$"),"ord","$1","order","^(\\d\\d+)$"),"short","$1","title","^(.{0,20}).*"),"slot"," · ","ord","issue","short"), "role", "total", "", "")
-  -> {issue=900, role=orchestrator, slot=01 · 900 · replay 900} 41.8
-  -> {issue=900, role=pm, slot=01 · 900 · replay 900} 199.3
-  -> {issue=900, role=engineer, slot=01 · 900 · replay 900} 595.0
-  -> {issue=900, role=qa-claude, slot=01 · 900 · replay 900} 269.6
-  -> {issue=901, role=orchestrator, slot=02 · 901 · replay 901} 23.1
-  -> {issue=901, role=pm, slot=02 · 901 · replay 901} 103.3
-  -> {issue=901, role=qa-claude, slot=02 · 901 · replay 901} 3.6
-  -> {issue=900, role=total, slot=01 · 900 · replay 900} 1105.6
-  -> {issue=901, role=total, slot=02 · 901 · replay 901} 129.9
+  -> {issue=900, role=pm, slot=01 · 900 · replay 900} 199.2
+  -> {issue=900, role=orchestrator, slot=01 · 900 · replay 900} 52.4
+  -> {issue=900, role=engineer, slot=01 · 900 · replay 900} 595.7
+  -> {issue=900, role=qa-claude, slot=01 · 900 · replay 900} 273.1
+  -> {issue=901, role=pm, slot=02 · 901 · replay 901} 99.2
+  -> {issue=901, role=orchestrator, slot=02 · 901 · replay 901} 7.2
+  -> {issue=900, role=total, slot=01 · 900 · replay 900} 1120.6
+  -> {issue=901, role=total, slot=02 · 901 · replay 901} 106.3
 
 PANEL live.json "Active time per issue, by role", query B (hidden), instant
   (quantile(0.5, sum by (stage, issue) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!="71",stage!="",issue!=""}[365d]))) and on () (count(count by (stage) (last_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!="71",stage!=""}[365d]))) >= 3))
@@ -161,40 +163,40 @@ PANEL live.json "Active time per issue, by role", query B (hidden), instant
 
 PANEL live.json "Timeline", query A, range, step 60 s
   ((sum(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",role="orchestrator"}) > 0) * 0 + 1)
-  -> {} 7 points, max 1.0, last 1.0
+  -> {} 8 points, max 1.0, last 1.0
 
 PANEL live.json "Timeline", query B, range, step 60 s
   max by (slot) ((max by (issue) (((max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="orchestrator"}) * 1e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="pm"}) * 2e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="engineer"}) * 3e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="qa-codex"}) * 4e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="qa-claude"}) * 5e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role="planner"}) * 6e10) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",role!~"orchestrator|pm|engineer|qa-codex|qa-claude|planner"}) * 7e10)) + ((max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-2"}) * 1e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-3"}) * 2e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-4"}) * 3e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-5"}) * 4e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-6"}) * 5e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-7"}) * 6e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-8"}) * 7e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-9"}) * 8e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!="",launch=~".*-\\d\\d+"}) * 9e9) or (max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!=""}) * 0)) + (clamp_max(round(sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!=""}[1h] @ end())) / 60), 9999) * 1e5 or max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!=""}) * 0) + (clamp_max(round(sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project="own/real-gaps",stage="71",issue!=""}[1h] @ end())) / 1e4), 99999) or max by (issue, role, launch) (agk_marker{agk_project="own/real-gaps",stage="71",issue!=""}) * 0)) * on (issue) group_left (slot) label_join(label_replace(label_replace(label_replace(agk_issue_info{agk_project="own/real-gaps",stage="71"},"ord","0$1","order","^(\\d)$"),"ord","$1","order","^(\\d\\d+)$"),"short","$1","title","^(.{0,20}).*"),"slot"," · ","ord","issue","short")) or (label_join(label_replace(label_replace(label_replace(agk_issue_info{agk_project="own/real-gaps",stage="71"},"ord","0$1","order","^(\\d)$"),"ord","$1","order","^(\\d\\d+)$"),"short","$1","title","^(.{0,20}).*"),"slot"," · ","ord","issue","short") * 0))
-  -> {slot=01 · 900 · replay 900} 34 points, max 50000400030.0, last 0.0
-  -> {slot=02 · 901 · replay 901} 34 points, max 20000200042.0, last 20000200042.0
+  -> {slot=01 · 900 · replay 900} 33 points, max 50000500045.0, last 0.0
+  -> {slot=02 · 901 · replay 901} 33 points, max 20000200036.0, last 20000200036.0
 
 PANEL live.json "Launches of this stage", query C, instant
   sum by (key) (label_join(sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!="",role!="orchestrator"}[1h])), "key", "/", "issue", "role", "launch"))
-  -> {key=900/pm/pm-1} 199.3
-  -> {key=900/engineer/pm-1} 18.2
-  -> {key=900/engineer/engineer-1} 576.7
-  -> {key=900/qa-claude/qa-1} 269.6
-  -> {key=901/pm/pm-1} 103.3
-  -> {key=901/qa-claude/pm-1} 3.6
+  -> {key=900/pm/pm-1} 174.4
+  -> {key=900/pm/engineer-1} 20.8
+  -> {key=900/engineer/engineer-1} 595.7
+  -> {key=900/qa-claude/qa-1} 273.1
+  -> {key=900/pm/qa-1} 4.1
+  -> {key=901/pm/pm-1} 99.2
 
 PANEL live.json "Launches of this stage", query D, instant
   sum by (key) (label_join((((sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!="",role!="orchestrator"}[1h])) > on (role) group_left () quantile by (role) (0.75, sum by (stage, issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!="71",stage!="",issue!="",role!="orchestrator"}[365d]))) and on () (count(count by (stage) (last_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!="71",stage!=""}[365d]))) >= 3)) * 0 + 1) or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage="71",issue!="",role!="orchestrator"}[1h])) * 0)), "key", "/", "issue", "role", "launch"))
   -> {key=900/pm/pm-1} 0.0
-  -> {key=900/engineer/pm-1} 0.0
+  -> {key=900/pm/engineer-1} 0.0
   -> {key=900/engineer/engineer-1} 0.0
   -> {key=900/qa-claude/qa-1} 0.0
+  -> {key=900/pm/qa-1} 0.0
   -> {key=901/pm/pm-1} 0.0
-  -> {key=901/qa-claude/pm-1} 0.0
 
 PANEL live.json "Active time per hour, Claude and Codex", query A, range, step 60 s
   sum(sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",role!="qa-codex"}[1h]))
-  -> {} 31 points, max 1235.5, last 1235.5
+  -> {} 32 points, max 1235.5, last 1235.5
 
 PANEL history.json "Active time per stage, by role", query A, instant
   sum by (stage, role) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!=""}[1h])) or label_replace(sum by (stage) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",stage!=""}[1h])), "role", "total", "", "")
-  -> {role=orchestrator, stage=71} 64.9
-  -> {role=pm, stage=71} 302.5
-  -> {role=engineer, stage=71} 595.0
+  -> {role=orchestrator, stage=71} 62.9
+  -> {role=pm, stage=71} 303.8
+  -> {role=engineer, stage=71} 595.7
   -> {role=qa-claude, stage=71} 273.1
   -> {role=total, stage=71} 1235.5
 
@@ -204,40 +206,46 @@ PANEL history.json "Active time per stage, by role", query B (hidden), instant
 
 PANEL history.json "Launches of the issue", query B, instant
   sum by (key) (label_join(sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="own/real-gaps",issue="900",role!="orchestrator"}[1h])), "key", "/", "issue", "role", "launch"))
-  -> {key=900/pm/pm-1} 199.3
-  -> {key=900/engineer/pm-1} 18.2
-  -> {key=900/engineer/engineer-1} 576.7
-  -> {key=900/qa-claude/qa-1} 269.6
+  -> {key=900/pm/pm-1} 174.4
+  -> {key=900/pm/engineer-1} 20.8
+  -> {key=900/engineer/engineer-1} 595.7
+  -> {key=900/qa-claude/qa-1} 273.1
+  -> {key=900/pm/qa-1} 4.1
 
 PANEL history.json "Launches of the issue", query D, instant
   min by (key) (label_join(min_over_time(timestamp(agk:active_seconds:1m{agk_project="own/real-gaps",issue="900",role!="orchestrator"})[1h:1m]), "key", "/", "issue", "role", "launch")) * 1000 - 60000
-  -> {key=900/qa-claude/qa-1} 1798384964232.0
-  -> {key=900/pm/pm-1} 1798383644232.0
-  -> {key=900/engineer/pm-1} 1798383824232.0
-  -> {key=900/engineer/engineer-1} 1798383884232.0
+  -> {key=900/pm/pm-1} 1798386404232.0
+  -> {key=900/pm/engineer-1} 1798386584232.0
+  -> {key=900/engineer/engineer-1} 1798386584232.0
+  -> {key=900/qa-claude/qa-1} 1798387724232.0
+  -> {key=900/pm/qa-1} 1798387964232.0
 ```
 
 ## (d) Live run: the engineer's own launch
 
-The stack was down before. `board.py up` started it during the engineer launch of issue 333. With the new code it
-ran from 14:57:18 UTC on; the launch itself began some minutes earlier, and that part is not counted. The queries go
-to the Prometheus of the stack `agk-monitor`, the last one to its Loki:
+The stack was down before. `board.py up` started it during the second engineer launch of issue 333, and `facts.py` of
+the checked commit ran from 15:43:58 UTC on. The part of the launch before that is not counted. The queries go to the
+Prometheus of the stack `agk-monitor`, the last one to its Loki. The row `engineer-1` is the launch before, recorded
+by an earlier run of the stack:
 
 ```
-time of the queries (UTC): 2026-12-27 15:32:24
-QUERY: sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="Lighfe/agent-graph-kit",issue="333"}[2h]))
-  -> {"issue": "333", "launch": "engineer-1", "role": "engineer"} 2031.364
-QUERY: sum by (role) (agk_claude_active_seconds_total{agk_project="Lighfe/agent-graph-kit"})
-  -> {"role": "engineer"} 2031.364
-QUERY: sum by (event_name) (count_over_time({agk_project="Lighfe/agent-graph-kit"} |~ "^claude_code[.](api_request|tool_result)$" [2h]))
-  -> {"event_name": "api_request"} 35
-  -> {"event_name": "tool_result"} 50
-union of the subagent's calls that ended after facts.py started, computed from the events: 2031.4 s; from that start to the last call: 2031.0 s
+time of the queries (UTC): 2026-12-27 16:19:36
+facts.py started (UTC): 15:43:58
+QUERY: sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project="Lighfe/agent-graph-kit",issue="333"}[1h]))
+  -> {"issue": "333", "launch": "engineer-1", "role": "engineer"} 953.779
+  -> {"issue": "333", "launch": "engineer-2", "role": "engineer"} 2062.147
+QUERY: sum by (role) (agk_claude_active_seconds_total{agk_project="Lighfe/agent-graph-kit",run="1798386238"})
+  -> {"role": "engineer"} 2062.147
+QUERY: sum by (event_name) (count_over_time({agk_project="Lighfe/agent-graph-kit"} |~ "^claude_code[.](api_request|tool_result)$" [1h]))
+  -> {"event_name": "api_request"} 15
+  -> {"event_name": "tool_result"} 26
+union of the subagent's calls that ended after facts.py started, computed from the events: 2064.8 s; from that start to the last call: 2063.6 s
 ```
 
-The events of the session reached the stack, and the seconds are under the role `engineer` with the right issue and
-launch. The counter equals the union computed directly from the events. The union can be a little longer than the time
-since the start of `facts.py`, because the first call began before that start and ended after it.
+The events of the session reached the stack, and the seconds of this launch (`engineer-2`, 2062.1 s) are under the
+role `engineer` with the right issue and launch. The union computed directly from the events is 2.7 s longer: the last
+calls had ended, but the next read and scrape had not come yet. Much of the time is waiting for the replay in a
+foreground command, which is a tool call and so counts.
 
 After the check `board.py down` stopped the stack. The own containers, the network and the volumes `agk333-*`, and the
 copy of the stored events, were deleted.
