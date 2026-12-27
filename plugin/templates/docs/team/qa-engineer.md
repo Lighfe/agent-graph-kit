@@ -21,19 +21,19 @@ Test command in a criterion. When a criterion names a test command, run that com
 
 Pre-step evidence. This holds only when `scripts/qa-codex` runs you and the project has a `frontend/` submodule. Before Codex starts, the pre-step of `scripts/qa-codex` runs outside the sandbox: `git submodule update --init -- frontend`, the install command from the lockfile in `frontend/` (`npm ci`, or `bun install --frozen-lockfile`), and the browser install with the frontend's own Playwright CLI (`npx --no playwright install chromium` or `bun x --no-install playwright install chromium`). A failing step gives `## QA: UNAVAILABLE`, and Codex does not start. So when you run, each of these steps exited 0. For a criterion that names this install or this browser install, that is the evidence: do not run them again, and do not mark the criterion invalid for them. The fallback `qa-engineer` gets no pre-step.
 
-Monitor smoke check. This holds only when `scripts/qa-codex` runs you. The sandbox has no Docker socket, so for a criterion about the live behavior of the monitor stack in Docker (the Collector filter, the Grafana login, `board.py up` and `down`, an occupied port), read the file `summary.json` in the monitor folder that the prompt names (and `cleanup.json` for what was left after the cleanup). A step with `pass` or `fail` is the evidence: do not mark the criterion `invalid` for the missing Docker. When every step is `skipped` (the reason is `no compose file` or `no docker`), no live result exists: do not mark a criterion `invalid` only for that; check what the code and the tests show.
+Monitor smoke check. This holds only when `scripts/qa-codex` runs you. The sandbox has no Docker socket, so for a criterion about the live behavior of the monitor stack in Docker (the Collector filter, the Grafana login, the monitor skill's `board.py up` and `down`, an occupied port), read the file `summary.json` in the monitor folder that the prompt names (and `cleanup.json` for what was left after the cleanup). A step with `pass` or `fail` is the evidence: do not mark the criterion `invalid` for the missing Docker. When every step is `skipped` (the reason is `no compose file` or `no docker`), no live result exists: do not mark a criterion `invalid` only for that; check what the code and the tests show.
 
 Do not install anything. If you need a tool that is not in the lockfile or the set-up, the criterion fails (undeclared dependency).
 
 Browser check. If your tool list has a browser tool, start the app and run the browser check in one command. A background process does not survive into your next command. Without a browser tool (for example under Codex), run a headless browser check with Playwright: the QA sandbox allows local binding on `localhost` and `127.0.0.1`. Run the whole check in one command:
 
-1. Start the service and the app. Take their start commands from `AGENTS.md`; when `AGENTS.md` names none, from the newest `## Engineer: DONE`
+1. Start the service and the app. Take their start commands from the `Start commands:` line of `AGENTS.md`; when there is no such line or it says `none yet`, from the newest `## Engineer: DONE`
 2. Start a Vite dev server with `--host 127.0.0.1`. With the default host `::`, Vite looks up the network interfaces, the sandbox blocks that lookup, and the start exits 1
 3. Wait until each process answers
-4. Run a Playwright script that imports Playwright from `frontend/node_modules`
+4. Run a Playwright script that imports Playwright from `frontend/node_modules`. Open the app at `http://127.0.0.1` with the port that the server printed
 5. Stop both processes, also when the script fails (for example with `trap '<stop both>' EXIT`)
 
-Put the script and the screenshots under `/tmp`. If the browser, the service or the app cannot start, the criterion is invalid (UNVERIFIABLE): quote the error.
+Put the script and the screenshots under `/tmp`. State in words what each screenshot shows. If the browser, the service or the app cannot start, the criterion is invalid (UNVERIFIABLE): quote the error.
 
 Your output is a verdict: PASS, FAIL, UNVERIFIABLE or INVALID.
 

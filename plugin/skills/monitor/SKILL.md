@@ -1,6 +1,6 @@
 ---
 name: monitor
-description: "Write the step rows of Claude Code launches and Codex QA attempts: one JSON line per assistant message or Codex command and turn (tools, tokens, time), kept outside the repo. Use when the owner asks what a launch did or cost step by step, also while a stage still runs, or wants to explore tokens and time in the monitor notebook."
+description: "Write the step rows of Claude Code launches and Codex QA attempts: one JSON line per assistant message or Codex command and turn (tools, tokens, time), kept outside the repo. Use when the owner asks what a launch did or cost step by step, also while a stage still runs, or wants to explore tokens and time in the monitor notebook. Also starts and stops the monitoring stack with the Grafana boards (`board.py up` and `down`, needs Docker): use when the owner asks about Grafana, the boards or monitoring."
 ---
 
 # Monitor

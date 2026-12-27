@@ -51,6 +51,8 @@ For each `changed in both` file, read three things: the project file, the plugin
 - a project change made on purpose to keep (a project-specific rule or name)
 - a template line that names a file or command the project does not have (for example `scripts/build_plugin.py`): leave it out or reword it
 
+When the project's file holds start commands that the template does not have (for example in the browser check of `docs/team/qa-engineer.md`), show the owner the `Start commands: <commands>` line to add to `AGENTS.md` by hand, before the merge removes them. QA reads the start commands from that line. This skill never edits `AGENTS.md`.
+
 Start each proposal with a one-line recommendation: take the template, keep the project file, or merge. Then list the parts to carry, the parts to keep and the lines to leave out or reword, each with its reason.
 
 The owner answers for each file: yes, no, or a change.
@@ -58,6 +60,7 @@ The owner answers for each file: yes, no, or a change.
 - Write a file only after a yes (or after the owner's change is applied and the owner agreed to the result). Never write a file before the answer
 - On a no, the file and its lock entry stay as they are. Say that the file shows `changed in both` again at the next update
 - Never merge or accept without the answer
+- Write a merge with the Edit or Write tool, not with a Bash here-document. The guard check G8 may deny a Bash command whose text mentions the settings files, also when the command writes another file
 
 ## In-session result
 

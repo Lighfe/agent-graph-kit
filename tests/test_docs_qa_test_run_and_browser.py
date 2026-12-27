@@ -69,7 +69,8 @@ def test_headless_browser_check():
         assert "If your tool list has a browser tool, start the app" in f
         assert "local binding on `localhost` and `127.0.0.1`" in f
         assert "in one command" in f
-        assert "from `AGENTS.md`; when `AGENTS.md` names none, from the newest `## Engineer: DONE`" in f
+        assert "from the `Start commands:` line of `AGENTS.md`" in f
+        assert "from the newest `## Engineer: DONE`" in f
         assert "`--host 127.0.0.1`" in f
         assert "default host `::`" in f and "exits 1" in f
         assert "Wait until each process answers" in f

@@ -68,6 +68,7 @@ def test_fresh_directory_copies_every_file(project, tmp_path):
     agents = (project / "AGENTS.md").read_text()
     assert agents.startswith("# example-app\n")
     assert "Test command: make test." in agents
+    assert "\nStart commands: none yet" in agents
     assert "{{" not in agents and "}}" not in agents
     # the thin wrapper, not the launcher (issue #165): the launcher and its helpers stay in the plugin bin/
     assert (project / "scripts/qa-codex").read_text() == '#!/bin/sh\nexec qa-codex-launcher "$@"\n'
@@ -254,7 +255,8 @@ def test_manual_checks_missing(project, tmp_path):
     for label in ("gh login", "uv", "Codex login", "Codex trust entry"):
         assert status_line(r.stdout, label).startswith("MISSING"), label
     assert "gh auth login" in r.stdout
-    assert 'README.md, "Set-up the Agent Graph Kit", Prerequisites' in r.stdout
+    assert "the kit's README" in r.stdout
+    assert "https://github.com/Lighfe/agent-graph-kit#set-up-the-agent-graph-kit" in r.stdout
     assert "codex login" in r.stdout
     assert "```bash\n" in r.stdout and "project folder only" in r.stdout
     assert os.path.realpath(project) in trust_cmd(r.stdout)

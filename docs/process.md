@@ -156,3 +156,12 @@ The details are in "Stage end" in `docs/team/orchestrator.md`.
 - The owner answers with a comment whose first line passes the resume match (see Rules), removes `needs-owner`, and adds `ready` again.
 - A stage issue never has `ready`. When a stage issue is escalated, the orchestrator only adds `needs-owner`. The owner answers with `## Owner: RESUME`, removes `needs-owner`, and does not add `ready`.
 - After `## Owner: RESUME`, the issue goes back to the PM. The PM applies the edits of the issue that this owner comment asks for (see `docs/team/pm.md`).
+
+## Monitoring (optional)
+
+The monitor skill of the agk plugin (`/agk:monitor`) has a stack with Grafana boards that show the work of the loop. It is no step of the loop: no role starts or stops it unless the owner asks.
+
+- The skill's `board.py up` starts the stack (before a stage), and its `board.py down` stops it (after the stage). The skill gives the full commands
+- Grafana is at `http://127.0.0.1:3000`
+- The stack needs Docker
+- One stack serves all projects on the machine, so `down` stops it for all of them

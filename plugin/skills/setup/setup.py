@@ -336,7 +336,7 @@ def manual_checks(root: Path, home: Path) -> None:
     if shutil.which("uv"):
         show("OK", "uv")
     else:
-        show("MISSING", "uv", 'fix: install uv; see README.md, "Set-up the Agent Graph Kit", Prerequisites')
+        show("MISSING", "uv", "fix: install uv; see Prerequisites in the kit's README: https://github.com/Lighfe/agent-graph-kit#set-up-the-agent-graph-kit")
     if run_ok(["codex", "login", "status"]):
         show("OK", "Codex login")
     else:
