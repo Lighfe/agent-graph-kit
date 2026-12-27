@@ -5,6 +5,7 @@ No test needs Grafana or Docker. The checks read the board JSON only."""
 
 import importlib.util
 import json
+import math
 import re
 from pathlib import Path
 
@@ -408,6 +409,45 @@ def test_board_queries_have_promtool_cases():
                 assert f"- expr: '{expr}'\n" in text, (title, ref, project)
 
 
+def test_queries_of_issue_336_have_promtool_cases():
+    """The counters of the Telemetry row, the stage and issue bars, the launch list and the launch window."""
+    text = PROMTOOL.read_text(encoding="utf-8")
+
+    def filled(expr, **values):
+        # promtool has a small limit of samples in memory, too small for a year of minutes
+        expr = expr.replace("[365d:1m]", "[1h:1m]")
+        for name, value in {"__rate_interval_ms": "3600000", "__rate_interval": "1h", "__range": "1h", "project": "p",
+                            "stage": "s1", "issue": "10", "launch_ago": "2220", "launch": "engineer-1", **values}.items():
+            expr = expr.replace("$" + name, value)
+        assert "$_" not in expr
+        return expr
+
+    def case(name):
+        assert f"  - name: {name}\n" in text, name
+        return text.split(f"  - name: {name}\n")[1].split("\n  - name: ")[0]
+
+    counters = case("boards_counters_count_the_first_value_and_a_restart")
+    panel = {p["title"]: p for p in panels(board())}
+    for title in ("Lines of code added and removed", "Commits and pull requests"):
+        for t in panel[title]["targets"]:
+            assert f"- expr: '{filled(t['expr'])}'\n" in counters, (title, t["refId"])
+    bars = case("boards_tokens_per_issue_add_up_to_the_stage")
+    stage, issue = (filled(htop()[title]["targets"][0]["expr"])
+                    for title in ("Tokens per stage, by role", "Selected stage: tokens per issue, by role"))
+    for expr in (stage, issue):
+        assert f"- expr: '{expr}'\n" in bars
+    # the segments and the totals of the bars, each compared with the total of the stage
+    assert len(re.findall(r"- expr: 'sum\(\(" + re.escape(issue) + r"\) .* == sum\(\(" + re.escape(stage) + r"\) ", bars)) == 2
+    launch = case("boards_launch_list_and_window")
+    rows = filled(htop()["Launches of the issue"]["targets"][0]["expr"])
+    assert f"- expr: '{rows}'\n" in launch
+    for name, values in (("launch", {}), ("launch", {"issue": "11"}), ("launch", {"issue": ""}), ("launch_ago", {}),
+                         ("launch_span", {}), ("launch_span", {"launch_ago": "0"}),
+                         ("launch_ago", {"issue": "11", "launch": ""}),
+                         ("launch_span", {"issue": "11", "launch": "", "launch_ago": "0"})):
+        assert f"- expr: '{filled(history_variable(name), **values)}'\n" in launch, (name, values)
+
+
 def test_active_time_panels_read_the_recorded_seconds():
     # Issue #333: no board reads the old counter of Claude Code, which names no role
     for path in (LIVE, HISTORY):
@@ -484,7 +524,8 @@ LOKI_API_FIELDS = {"input_tokens", "output_tokens", "cache_read_tokens", "cache_
 LOKI_DERIVED = {"agk_role", "agk_agent", "agk_target", "agk_last_tool", "agk_context", "agk_tool", "agk_tokens", "agk_doc",
                 "__error__", "__error_details__"}
 LOKI_ALL = LOKI_FIELDS | LOKI_ROLE_FIELDS | LOKI_TOOL_FIELDS | LOKI_API_FIELDS | LOKI_DERIVED
-EVENTS = {"claude_code.tool_result", "claude_code.api_request", "claude_code.api_error", "codex.api_request"}
+EVENTS = {"claude_code.tool_result", "claude_code.api_request", "claude_code.api_error", "codex.api_request",
+          "codex.websocket_request"}
 
 
 def _strings(expr):
@@ -551,6 +592,35 @@ def test_telemetry_row_collapsed():
     assert {p["type"] for p in row["panels"]} == {"timeseries"}
 
 
+def test_counters_count_every_value():
+    """Issue #336: increase() leaves out the first value of a series. The form is the one of agk:tokens:1m."""
+    tel = {p["title"]: p for p in top(board())["Telemetry"]["panels"]}
+    for title, by, names in (("Lines of code added and removed", " by (type)", ["claude_code_lines_of_code_count_total"]),
+                             ("Commits and pull requests", "", ["claude_code_commit_count_total",
+                                                                "claude_code_pull_request_count_total"])):
+        for t, name in zip(tel[title]["targets"], names, strict=True):
+            x = f'{name}{{agk_project="$project"}}'
+            # the sum inside: without it the subquery holds two series with the same labels (one has no name)
+            assert t["expr"] == (f"sum{by} (sum_over_time(sum{by} ((({x} - last_over_time({x}[5m] offset 1m)) >= 0) or {x})"
+                                 "[$__rate_interval:1m])) / ($__rate_interval_ms / 3600000)"), title
+            # Grafana makes $__rate_interval the larger one of 4 times this interval (one hour) and the step plus
+            # this interval, so the window never leaves out time between two points
+            assert t["interval"] == "15m", title
+        assert "per hour" in tel[title]["description"] and "first value" in tel[title]["description"]
+
+
+def test_api_requests_per_minute_count_every_request():
+    p = next(p for p in panels(board()) if p["title"] == "API requests per minute, Claude and Codex")
+    window = "[$__interval])) / ($__interval_ms / 60000)"  # the step of the panel, and the value per minute
+    assert {t["legendFormat"]: t["expr"] for t in p["targets"]} == {
+        "Claude": 'sum(count_over_time({agk_project="$project"} |= "claude_code.api_request" ' + window,
+        # the line of a Codex record is empty: its name is only in event_name
+        "Codex": 'sum(count_over_time({agk_project="$project"} | event_name="codex.websocket_request" ' + window}
+    assert p["interval"] == "1m"
+    assert all("step" not in t and "resolution" not in t and "interval" not in t for t in p["targets"])
+    assert "codex.websocket_request" in p["description"] and "per minute" in p["description"]
+
+
 def test_highlight_needs_three_stages():
     b = board()
     t = top(b)
@@ -609,14 +679,12 @@ def test_history_panel_types():
     t = htop()
     for title in ("Tokens per stage, by role", "Active time per stage, by role", "Token kinds per stage",
                   "Selected stage: tokens per issue, by role", "Most expensive issues of all stages"):
-        assert t[title]["options"]["stacking"] == "normal", title
+        # issue #336: the roles of a stage side by side, all others stacked
+        want = "none" if title == "Tokens per stage, by role" else "normal"
+        assert t[title]["options"]["stacking"] == want, title
+        assert t[title]["fieldConfig"]["defaults"]["custom"]["stacking"]["mode"] == want, title
     assert t["Most expensive issues of all stages"]["options"]["orientation"] == "horizontal"
     assert "topk(10," in t["Most expensive issues of all stages"]["targets"][0]["expr"]
-    # panel 4 is the live panel 2 for the selected stage: the same query, with the issues of a closed stage too
-    live2 = top(board())["Tokens per issue, by role"]["targets"][0]["expr"]
-    info = 'agk_issue_info{agk_project="$project",stage="$stage"}'
-    own = t["Selected stage: tokens per issue, by role"]["targets"][0]["expr"]
-    assert own == live2.replace(info, f"topk by (issue) (1, last_over_time({info}[365d]))")
     # panel 6: bars for the tool calls (rose above 2 minutes), a line for the context size
     steps = t["Steps of the launch"]
     assert steps["fieldConfig"]["defaults"]["custom"]["drawStyle"] == "bars"
@@ -635,6 +703,52 @@ def test_history_panel_types():
     assert reads["fieldConfig"]["defaults"]["custom"]["hideFrom"] == {"legend": True, "tooltip": False, "viz": True}
     over = next(o for o in reads["fieldConfig"]["overrides"] if o["matcher"]["options"] == "reads")
     assert over["properties"] == [{"id": "custom.hideFrom", "value": {"legend": True, "tooltip": False, "viz": False}}]
+
+
+def test_stage_total_stays_in_the_hover_of_the_grouped_bars():
+    p = htop()["Tokens per stage, by role"]
+    ov = next(o for o in p["fieldConfig"]["overrides"] if o["matcher"]["options"] == "total")
+    props = {x["id"]: x["value"] for x in ov["properties"]}
+    # Grafana drops a series from the hover when it is not drawn, so the total keeps an empty slot in the group
+    assert props["custom.hideFrom"] == {"legend": True, "tooltip": False, "viz": False}
+    assert props["custom.fillOpacity"] == 0 and props["custom.axisPlacement"] == "hidden" and props["max"] >= 1e12
+    order = next(x for x in p["transformations"] if x["id"] == "organize")["options"]["indexByName"]
+    assert max(order, key=order.get) == "total"  # the slot is at the end of the group
+    assert p["options"]["tooltip"]["mode"] == "multi"
+    assert "side by side" in p["description"] and "segment" not in p["description"]
+
+
+STAGE_TOKENS = 'sum_over_time(agk:tokens:1m{agk_project="$project",stage="$stage",stage!=""}[$__range])'
+
+
+def test_issue_bars_hold_all_tokens_of_the_stage():
+    """Issue #336: the bars add up to the stage total. The promtool case compares the two sums; this test checks that
+    no token of the stage is filtered out and that each kind of token has a bar."""
+    t = htop()
+    p = t["Selected stage: tokens per issue, by role"]
+    expr = p["targets"][0]["expr"]
+    # the same selection as the stage bar of panel 1: no filter on the issue
+    assert set(re.findall(r"sum_over_time\([^)]*\)", expr)) == {STAGE_TOKENS}
+    stages = t["Tokens per stage, by role"]["targets"][0]["expr"]
+    assert set(re.findall(r"sum_over_time\([^)]*\)", stages)) == {STAGE_TOKENS.replace('stage="$stage",', "")}
+    # every issue gets a slot: from the stage list, else its number, else the name of the bar without an issue
+    slot = (f'or on (issue) label_replace(label_replace(sum by (issue) ({STAGE_TOKENS}) * 0 + 1, "slot", "issue $1", "issue",'
+            ' "(.+)"), "slot", "no issue (stage work)", "issue", ""))')
+    assert expr.count(slot) == 2  # for the segments and for the total
+    assert expr.startswith(f"(sum by (issue, role) ({STAGE_TOKENS}) / 1e6 * on (issue) group_left (slot) (")
+    assert expr.endswith(', "role", "total", "", "")')
+    # the issues that did not start keep their empty slot, also those of a closed stage
+    assert f'* 0, "role", "pending", "", "") unless on (issue) sum by (issue) ({STAGE_TOKENS}))' in expr
+    info = 'topk by (issue) (1, last_over_time(agk_issue_info{agk_project="$project",stage="$stage"}[365d]))'
+    assert expr.count("agk_issue_info") == expr.count(info) == 3
+    # in the order of the names: the issues by their order number, then those without one, then the stage work
+    assert p["transformations"][0] == {"id": "sortBy", "options": {"sort": [{"field": "slot"}]}}
+    names = ["01 · 315 · Monitoring", "12 · 324 · Monitor", "issue 99", "no issue (stage work)"]
+    assert sorted(names) == names
+    assert "no issue (stage work)" in p["description"] and "add up" in p["description"]
+    # the live chart shows the issues only
+    live = top(board())["Tokens per issue, by role"]["targets"][0]["expr"]
+    assert 'issue!=""' in live and "no issue" not in live
 
 
 def _link(panel):
@@ -663,13 +777,17 @@ def test_history_drilldown_links():
             assert url.startswith("/d/agk-history/stages?var-project=${project:percentencode}"), p["title"]
             assert "${__from}" not in url and "${__to}" not in url  # an absolute range would end the fixed ranges
     # the fields the links read: the regexp that takes stage and issue from the bar label
+    bars = "Selected stage: tokens per issue, by role"
     for title, sample, want in (
-            ("Selected stage: tokens per issue, by role", "03 · 314 · History board: char", {"issue": "314"}),
+            (bars, "03 · 314 · History board: char", {"issue": "314"}), (bars, "12 · 7 · ", {"issue": "7"}),
+            (bars, "issue 314", {"issue": "314"}),
+            # a click on the bar without an issue sets no issue, also when a title looks like one
+            (bars, "no issue (stage work)", None), (bars, "issue 314 again", None),
             ("Most expensive issues of all stages", "308 · #313", {"stage": "308", "issue": "313"})):
         ext = next(x for x in t[title]["transformations"] if x["id"] == "extractFields")["options"]
         assert ext["format"] == "regexp"
         m = re.match(ext["regExp"].strip("/").replace("(?<", "(?P<"), sample)
-        assert m and m.groupdict() == want, title
+        assert (m and m.groupdict()) == want, (title, sample)
 
 
 def _visible_columns(panel):
@@ -759,30 +877,69 @@ def test_history_time_ranges():
     assert history()["time"] == {"from": "now-24h", "to": "now"}
 
 
-def _launch_window(now, samples):
+def history_variable(name):
+    v = next(x for x in history()["templating"]["list"] if x["name"] == name)
+    q = v["query"]["query"]
+    assert v["definition"] == q and q.startswith("query_result(") and q.endswith(")"), name
+    return q[len("query_result("):-1]
+
+
+def test_history_launch_list_is_the_launches_table():
+    """Issue #336: the list has the launches with a row in "Launches of the issue", and none without an issue."""
+    rows = htop()["Launches of the issue"]["targets"][0]["expr"]
+    m = re.fullmatch(r'label_replace\(label_join\((.*), "key", "/", "issue", "role", "launch"\), "attempt", .*\)', rows)
+    own = m.group(1).replace("$__range", "365d")
+    assert htop()["Launches of the issue"]["timeFrom"] == "365d"  # the $__range of the table
+    query = history_variable("launch")
+    assert query.count('issue="$issue",issue!=""') == query.count('issue="$issue"') == 6
+    assert query.replace(',issue!=""', "") == f"count by (launch) ({own})"
+    v = next(x for x in history()["templating"]["list"] if x["name"] == "launch")
+    # no "All" and no stored value: Grafana takes the first launch of the list, or nothing when the list is empty
+    assert v["includeAll"] is False and v["multi"] is False and "current" not in v and "allowCustomValue" not in v
+
+
+BEFORE, AFTER = 240, 180  # seconds of margin before the first and after the last tokens of a launch
+
+
+def _launch_window(now, first, last, load=0.0):
     """The steps range Grafana makes from the board: timeFrom launch_span, timeShift launch_ago, both computed
-    from the absolute sample times when the board loads (the formulas of the two hidden variables)."""
-    import math
-    first, last = min(samples), max(samples)
-    ago = math.floor(now - last)
-    span = math.ceil(last - first + 62)
-    return now - ago - span, now - ago
+    from the absolute sample times when the board loads (the formulas of the two hidden variables). The panels ask
+    some time (load) after the variables."""
+    ago = max(math.floor(now - last - AFTER), 0)
+    span = math.ceil(now - ago - first + BEFORE)
+    return now + load - ago - span, now + load - ago
 
 
-def test_history_launch_window_is_stable():
-    """The window of a launch is its first to last minute, the same after a reload at any later time."""
-    v = {x["name"]: x["query"]["query"] for x in history()["templating"]["list"]}
-    ts = 'timestamp(agk:active_seconds:1m{agk_project="$project",issue="$issue",launch="$launch"})'
-    assert v["launch_ago"] == f"query_result(floor(time() - max(max_over_time({ts}[365d:1m]))) or vector(0))"
-    assert v["launch_span"] == (f"query_result(ceil(max(max_over_time({ts}[365d:1m])) - min(min_over_time({ts}"
-                                "[365d:1m])) + 62) or vector(86400))")
+def test_history_launch_window():
+    """Issue #336: the window comes from the tokens of the launch, only of the role that fits its name, and has a
+    margin of at most 5 minutes on each side. The promtool case runs the two queries."""
+    parts = []
+    for role, name in (('role="pm"', "pm"), ('role="engineer"', "engineer"), ('role=~"qa-codex|qa-claude"', "qa")):
+        x = f'agk:tokens:1m{{agk_project="$project",issue="$issue",launch="$launch",{role},launch=~"{name}-[0-9]+"}}'
+        # the rule records samples of value 0 for some minutes after the last tokens
+        parts.append(f"(timestamp({x}) and {x} != 0)")
+    at = f"({' or '.join(parts)})[365d:1m]"
+    assert history_variable("launch_ago") == (
+        f"clamp_min(floor(time() - max(max_over_time({at})) - {AFTER}), 0) or vector(0)")
+    assert history_variable("launch_span") == (
+        f"ceil(time() - $launch_ago - min(min_over_time({at})) + {BEFORE}) or vector(86400)")
+    for v in history()["templating"]["list"]:
+        # computed again at each load and refresh: with the value in the URL, Grafana would keep the old one on a
+        # reload, and the window would move by the time that went by
+        hidden = v["name"] in ("launch_ago", "launch_span")
+        assert (v.get("skipUrlSync", False), v["refresh"]) == ((True, 2) if hidden else (False, 1)), v["name"]
     regex = next(x["regex"] for x in history()["templating"]["list"] if x["name"] == "launch_ago")
     assert re.match(regex.strip("/").replace("(?<", "(?P<"), "{} 1845 1794585525738").group("value") == "1845"
-    # QA counterexample of attempt 1: a link made at time 1000 and a reload at 1600 must give the same window
-    samples = [400 + 60 * k for k in range(5)]  # the minutes of the launch end at 400 .. 640
-    for now in (1000.3, 1600.7, 1000 + 86400 * 30):
-        start, end = _launch_window(now, samples)
-        assert 400 - 60 - 2 <= start <= 400 - 60 and 640 <= end < 641, now
+    # the same window after a reload at any later time, and it holds the calls around the tokens: in the stored
+    # launches the first call was up to 115 s before the first tokens, the last one up to 47 s after the last
+    first, last = 1000.2, 1600.2
+    for now in (1781, 1785.3, 2600.7, 1000 + 86400 * 30):
+        start, end = _launch_window(now, first, last, load=5)
+        assert first - 300 <= start <= first - 200 and last + 100 <= end <= last + 300, now
+    # a launch in work: up to now, with the same start
+    for now in (1600.9, 1700.3):
+        start, end = _launch_window(now, first, last)
+        assert first - 300 <= start <= first - 200 and end == now, now
 
 
 NO_AGENT = 'label_replace(vector(0), "agent_id", "none", "", "")'

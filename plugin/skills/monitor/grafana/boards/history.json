@@ -84,10 +84,10 @@
     "refresh": 1,
     "sort": 1,
     "query": {
-     "query": "query_result(count by (launch) (last_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"}[365d])))",
+     "query": "query_result(count by (launch) (((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"pm\",launch=~\"pm-[0-9]+\"}[365d]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[365d]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[365d])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"pm\",launch=~\"pm-[0-9]+\"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[365d])) != 0) * 0)))",
      "refId": "launch"
     },
-    "definition": "query_result(count by (launch) (last_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",role!=\"orchestrator\"}[365d])))",
+    "definition": "query_result(count by (launch) (((sum by (issue, role, launch) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"pm\",launch=~\"pm-[0-9]+\"}[365d]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[365d]) or sum_over_time(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[365d])) != 0) * 0 or (sum by (issue, role, launch) (sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"pm\",launch=~\"pm-[0-9]+\"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}[365d]) or sum_over_time(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",issue!=\"\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}[365d])) != 0) * 0)))",
     "regex": "/launch=\"(?<value>[^\"]*)\"/",
     "includeAll": false,
     "multi": false
@@ -100,17 +100,18 @@
      "type": "prometheus",
      "uid": "agk-prometheus"
     },
-    "refresh": 1,
+    "refresh": 2,
     "sort": 0,
     "query": {
-     "query": "query_result(floor(time() - max(max_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m]))) or vector(0))",
+     "query": "query_result(clamp_min(floor(time() - max(max_over_time(((timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"} != 0))[365d:1m])) - 180), 0) or vector(0))",
      "refId": "launch_ago"
     },
-    "definition": "query_result(floor(time() - max(max_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m]))) or vector(0))",
+    "definition": "query_result(clamp_min(floor(time() - max(max_over_time(((timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"} != 0))[365d:1m])) - 180), 0) or vector(0))",
     "regex": "/^\\{\\} (?<value>\\d+)/",
     "includeAll": false,
     "multi": false,
-    "hide": 2
+    "hide": 2,
+    "skipUrlSync": true
    },
    {
     "name": "launch_span",
@@ -120,17 +121,18 @@
      "type": "prometheus",
      "uid": "agk-prometheus"
     },
-    "refresh": 1,
+    "refresh": 2,
     "sort": 0,
     "query": {
-     "query": "query_result(ceil(max(max_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m])) - min(min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m])) + 62) or vector(86400))",
+     "query": "query_result(ceil(time() - $launch_ago - min(min_over_time(((timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"} != 0))[365d:1m])) + 240) or vector(86400))",
      "refId": "launch_span"
     },
-    "definition": "query_result(ceil(max(max_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m])) - min(min_over_time(timestamp(agk:active_seconds:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\"})[365d:1m])) + 62) or vector(86400))",
+    "definition": "query_result(ceil(time() - $launch_ago - min(min_over_time(((timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"pm\",launch=~\"pm-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=\"engineer\",launch=~\"engineer-[0-9]+\"} != 0) or (timestamp(agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"}) and agk:tokens:1m{agk_project=\"$project\",issue=\"$issue\",launch=\"$launch\",role=~\"qa-codex|qa-claude\",launch=~\"qa-[0-9]+\"} != 0))[365d:1m])) + 240) or vector(86400))",
     "regex": "/^\\{\\} (?<value>\\d+)/",
     "includeAll": false,
     "multi": false,
-    "hide": 2
+    "hide": 2,
+    "skipUrlSync": true
    },
    {
     "name": "launch_agents",
@@ -167,7 +169,7 @@
    "id": 1,
    "type": "barchart",
    "title": "Tokens per stage, by role",
-   "description": "Tokens in millions per stage of the project, one segment per role. The hover shows each segment and the total (the series \"total\" on a hidden scale, no fill). The dashed grey line for the typical stage (median of the stage totals of the other stages of the project, needs three such stages) is not drawn: the built-in bar chart cannot take a threshold line from a query. The hidden query B holds the guarded median. A click on a bar selects that stage (filter stage). Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
+   "description": "Tokens in millions per stage of the project, one bar per role, side by side. The hover shows each role and the stage total. The total is a series with no fill on a hidden scale; it keeps an empty slot at the end of each group, which turns grey under the mouse (Grafana drops a series from the hover when it is not drawn). The dashed grey line for the typical stage (median of the stage totals of the other stages of the project, needs three such stages) is not drawn: the built-in bar chart cannot take a threshold line from a query. The hidden query B holds the guarded median. A click on a bar selects that stage (filter stage). Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
    "datasource": {
     "type": "prometheus",
     "uid": "agk-prometheus"
@@ -271,7 +273,7 @@
     }
    ],
    "options": {
-    "stacking": "normal",
+    "stacking": "none",
     "showValue": "never",
     "orientation": "auto",
     "xField": "stage",
@@ -294,7 +296,7 @@
      "unit": "suffix: M",
      "custom": {
       "stacking": {
-       "mode": "normal",
+       "mode": "none",
        "group": "A"
       },
       "fillOpacity": 100,
@@ -1011,7 +1013,7 @@
    "id": 4,
    "type": "barchart",
    "title": "Selected stage: tokens per issue, by role",
-   "description": "The chart \"Tokens per issue, by role\" of the live board for the stage in the filter: tokens in millions per issue in execution order, one segment per role, issues not started as empty slots, the total in the hover. The typical issue line is not drawn (hidden query B, as on the live board). A click on a bar selects that issue (filter issue) for the launches table. Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
+   "description": "All tokens of the stage in the filter, in millions per issue in execution order, one segment per role, issues not started as empty slots, the total in the hover. The bars add up to the total of the stage in \"Tokens per stage, by role\". Tokens without an issue (the orchestrator between the issues, the planner, helper agents) have the last bar, \"no issue (stage work)\". An issue that the stage list does not know has a bar with its number. The typical issue line is not drawn (hidden query B, as on the live board). A click on a bar selects that issue (filter issue) for the launches table; a click on \"no issue (stage work)\" selects no issue. Time range: the last 365 days, fixed, so a drill-down to a launch does not shrink it. ",
    "datasource": {
     "type": "prometheus",
     "uid": "agk-prometheus"
@@ -1029,7 +1031,7 @@
       "uid": "agk-prometheus"
      },
      "refId": "A",
-     "expr": "(sum by (issue, role) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",issue!=\"\"}[$__range])) / 1e6 * on (issue) group_left (slot) label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\")) or (label_replace(label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\") * 0, \"role\", \"pending\", \"\", \"\") unless on (issue) sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",issue!=\"\"}[$__range]))) or label_replace(sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",issue!=\"\"}[$__range])) / 1e6 * on (issue) group_left (slot) label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\"), \"role\", \"total\", \"\", \"\")",
+     "expr": "(sum by (issue, role) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",stage!=\"\"}[$__range])) / 1e6 * on (issue) group_left (slot) (label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\") or on (issue) label_replace(label_replace(sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",stage!=\"\"}[$__range])) * 0 + 1, \"slot\", \"issue $1\", \"issue\", \"(.+)\"), \"slot\", \"no issue (stage work)\", \"issue\", \"\"))) or (label_replace(label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\") * 0, \"role\", \"pending\", \"\", \"\") unless on (issue) sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",stage!=\"\"}[$__range]))) or label_replace(sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",stage!=\"\"}[$__range])) / 1e6 * on (issue) group_left (slot) (label_join(label_replace(label_replace(label_replace(topk by (issue) (1, last_over_time(agk_issue_info{agk_project=\"$project\",stage=\"$stage\"}[365d])),\"ord\",\"0$1\",\"order\",\"^(\\\\d)$\"),\"ord\",\"$1\",\"order\",\"^(\\\\d\\\\d+)$\"),\"short\",\"$1\",\"title\",\"^(.{0,20}).*\"),\"slot\",\" · \",\"ord\",\"issue\",\"short\") or on (issue) label_replace(label_replace(sum by (issue) (sum_over_time(agk:tokens:1m{agk_project=\"$project\",stage=\"$stage\",stage!=\"\"}[$__range])) * 0 + 1, \"slot\", \"issue $1\", \"issue\", \"(.+)\"), \"slot\", \"no issue (stage work)\", \"issue\", \"\")), \"role\", \"total\", \"\", \"\")",
      "instant": true,
      "range": false,
      "editorMode": "code",
@@ -1094,7 +1096,7 @@
      "options": {
       "source": "slot\\role",
       "format": "regexp",
-      "regExp": "/^\\d+ · (?<issue>\\d+) · /",
+      "regExp": "/^(?:\\d+ · |issue )(?<issue>\\d+)(?: · |$)/",
       "replace": false,
       "keepTime": false
      }

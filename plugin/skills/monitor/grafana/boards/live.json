@@ -2100,7 +2100,7 @@
           "id": 22,
           "type": "timeseries",
           "title": "API requests per minute, Claude and Codex",
-          "description": "API requests per minute, Claude and Codex",
+          "description": "Model requests per minute: the Claude Code events claude_code.api_request and the Codex events codex.websocket_request (Codex sends its model requests over a websocket; its codex.api_request events are only calls for the list of models). Each point is the average per minute since the point before it, so every request counts at every time range.",
           "datasource": {
             "type": "loki",
             "uid": "agk-loki"
@@ -2118,7 +2118,7 @@
                 "uid": "agk-loki"
               },
               "refId": "A",
-              "expr": "sum(count_over_time({agk_project=\"$project\"} |= \"claude_code.api_request\" [1m]))",
+              "expr": "sum(count_over_time({agk_project=\"$project\"} |= \"claude_code.api_request\" [$__interval])) / ($__interval_ms / 60000)",
               "editorMode": "code",
               "queryType": "range",
               "legendFormat": "Claude"
@@ -2129,7 +2129,7 @@
                 "uid": "agk-loki"
               },
               "refId": "B",
-              "expr": "sum(count_over_time({agk_project=\"$project\"} |= \"codex.api_request\" [1m]))",
+              "expr": "sum(count_over_time({agk_project=\"$project\"} | event_name=\"codex.websocket_request\" [$__interval])) / ($__interval_ms / 60000)",
               "editorMode": "code",
               "queryType": "range",
               "legendFormat": "Codex"
@@ -2191,7 +2191,8 @@
                 ]
               }
             ]
-          }
+          },
+          "interval": "1m"
         },
         {
           "id": 23,
@@ -2533,7 +2534,7 @@
           "id": 26,
           "type": "timeseries",
           "title": "Lines of code added and removed",
-          "description": "Lines of code added and removed per hour (Claude Code).",
+          "description": "Lines of code added and removed per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out.",
           "datasource": {
             "type": "prometheus",
             "uid": "agk-prometheus"
@@ -2551,11 +2552,12 @@
                 "uid": "agk-prometheus"
               },
               "refId": "A",
-              "expr": "sum by (type) (increase(claude_code_lines_of_code_count_total{agk_project=\"$project\"}[1h]))",
+              "expr": "sum by (type) (sum_over_time(sum by (type) (((claude_code_lines_of_code_count_total{agk_project=\"$project\"} - last_over_time(claude_code_lines_of_code_count_total{agk_project=\"$project\"}[5m] offset 1m)) >= 0) or claude_code_lines_of_code_count_total{agk_project=\"$project\"})[$__rate_interval:1m])) / ($__rate_interval_ms / 3600000)",
               "instant": false,
               "range": true,
               "editorMode": "code",
-              "legendFormat": "{{type}}"
+              "legendFormat": "{{type}}",
+              "interval": "15m"
             }
           ],
           "options": {
@@ -2589,7 +2591,7 @@
           "id": 27,
           "type": "timeseries",
           "title": "Commits and pull requests",
-          "description": "Commits and pull requests per hour (Claude Code).",
+          "description": "Commits and pull requests per hour (Claude Code). The first value of a counter counts in full, and so does the first value after the counter started again. Each point is the hour before it. In a time range of three weeks or more, where the points are further apart, it is the average per hour of a longer window, so nothing between two points is left out.",
           "datasource": {
             "type": "prometheus",
             "uid": "agk-prometheus"
@@ -2607,11 +2609,12 @@
                 "uid": "agk-prometheus"
               },
               "refId": "A",
-              "expr": "sum(increase(claude_code_commit_count_total{agk_project=\"$project\"}[1h]))",
+              "expr": "sum (sum_over_time(sum (((claude_code_commit_count_total{agk_project=\"$project\"} - last_over_time(claude_code_commit_count_total{agk_project=\"$project\"}[5m] offset 1m)) >= 0) or claude_code_commit_count_total{agk_project=\"$project\"})[$__rate_interval:1m])) / ($__rate_interval_ms / 3600000)",
               "instant": false,
               "range": true,
               "editorMode": "code",
-              "legendFormat": "commits"
+              "legendFormat": "commits",
+              "interval": "15m"
             },
             {
               "datasource": {
@@ -2619,11 +2622,12 @@
                 "uid": "agk-prometheus"
               },
               "refId": "B",
-              "expr": "sum(increase(claude_code_pull_request_count_total{agk_project=\"$project\"}[1h]))",
+              "expr": "sum (sum_over_time(sum (((claude_code_pull_request_count_total{agk_project=\"$project\"} - last_over_time(claude_code_pull_request_count_total{agk_project=\"$project\"}[5m] offset 1m)) >= 0) or claude_code_pull_request_count_total{agk_project=\"$project\"})[$__rate_interval:1m])) / ($__rate_interval_ms / 3600000)",
               "instant": false,
               "range": true,
               "editorMode": "code",
-              "legendFormat": "pull requests"
+              "legendFormat": "pull requests",
+              "interval": "15m"
             }
           ],
           "options": {
