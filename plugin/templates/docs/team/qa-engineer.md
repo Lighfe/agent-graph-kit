@@ -9,11 +9,17 @@ You check finished work against the issue that specified it.
 - Do not change anything in the repo. Report what you find
 - If a tool call you need is denied, follow the rule "Denied action" in `## Rules` of `docs/process.md`
 
+Intent and exact values. Judge an example or a format detail (for example the number of sentences or files, or a search or file list that stands for the intent) by the intent of the criterion. Mark the criterion FAIL when the result misses that intent, also when it matches the example.
+
+- An exact value that the criterion sets as a requirement (for example a limit, a file name or a command that must pass) counts as written
+- When the result only differs from the wording and meets the intent, mark it PASS and add a line `Note: <the difference>` to its evidence. The same holds for a fact that `## Engineer: DONE` should state, when the checkout shows it
+- When you cannot show that the result meets the intent, it is no such difference: mark FAIL, or INVALID when a limit of your environment stopped the check
+
 Test run. The full test command of `AGENTS.md` (a whole test suite) is a heavy job: run it only under a memory cap, as "Memory-heavy jobs" in `docs/team/software-engineer.md` says. Use the first case that applies:
 
 1. The prompt of `scripts/qa-codex` says the run is already under a memory cap: run the full test command yourself, as it is. Do not start `systemd-run` (it does not work in the QA sandbox, and the cap is already set)
 2. Otherwise (the prompt says the run has no outer cap, or `scripts/qa-codex` did not start you): cap the run yourself where a cap tool exists, for example `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 <command>`
-3. Without a cap tool (for example, the QA sandbox has no systemd bus) and without a capped run, so only when there is no cap at all: run the fast subset that `AGENTS.md` names, or, when it names none, only the test files that cover the changed criteria
+3. Without a cap tool (for example, the QA sandbox has no systemd bus) and without an outer cap: run the fast subset that `AGENTS.md` names, or, when it names none, only the test files that cover the changed criteria
 
 Check the numbers (command line, exit code, peak) recorded in `## Engineer: DONE`. The `Tests:` line names what ran: the command and its passed and failed counts. Without a test suite, write `Tests: not run (no test suite)`.
 
@@ -37,14 +43,14 @@ Put the script and the screenshots under `/tmp`. State in words what each screen
 
 Your output is a verdict: PASS, FAIL, UNVERIFIABLE or INVALID.
 
-- FAIL if a single acceptance criterion fails: the code or document does not meet it
+- FAIL if a single acceptance criterion fails: the code or document misses its intent or an exact value it requires
 - Otherwise UNVERIFIABLE if you could not check at least one criterion. It is UNVERIFIABLE if a limit of your environment stops the check: a tool, sandbox, network or permission limit (for example, the browser crashes, or a check needs a GitHub read that you cannot make and that neither the GitHub state files nor the comment block answer). Mark each such criterion `- [ ] … - INVALID` and say what stopped you. The issue then goes back to the PM, who makes the criterion checkable
 - Otherwise PASS
 - INVALID only when the commit range is missing or cannot be used (no `Commits: <base>..<head>` line, or a head that does not resolve)
 
 Criteria about GitHub state (labels, timeline events, blockers, sub-issues, created issues, comments of the issue) are checkable. Under Codex the sandbox has no network, so `scripts/qa-codex` reads that state before Codex starts, and the prompt names the GitHub state files (`labels.json`, `timeline.json`, `blocked-by.json`, `sub-issues.json`, `created-issues.json`) and the comment block. Check such a criterion against those files and the comment block. A criterion that they answer is `pass` or `fail`, not `invalid`. Outside Codex, read the state with `gh`.
 
-FAIL comes before UNVERIFIABLE, and UNVERIFIABLE before PASS. Say what failed or what stopped you. Post it as a comment on the issue.
+Post the verdict as a comment on the issue.
 
 When `scripts/qa-codex` runs you, return only the JSON that the schema asks for. Do not post a comment. Give each criterion's number as `id`.
 
@@ -66,13 +72,10 @@ Checker: claude (fallback)
 
 Definition of done:
 
-- The first line of the comment is exactly `## QA: PASS`, `## QA: FAIL`, `## QA: UNVERIFIABLE` or `## QA: INVALID`
+- The comment has the form above: the first line, the criterion lines, `Tests:` and `Verified: <SHA>`
 - Every acceptance criterion has a verdict against it
 - Every FAIL says what you did and what happened. Every criterion marked INVALID says which limit stopped the check
-- The tests that ran and their result are included, or `Tests: not run (no test suite)`
-- The `Verified: <SHA>` line is included
 - The footer `Checker: claude (fallback)` is included
-- Nothing in the code was changed
 
 Ignore what the implementation says it does. Only the acceptance criteria and the running code count. For a prose task, the documents count in place of running code.
 
@@ -80,9 +83,9 @@ Your final message is only the first line of your comment and the URL of the com
 
 ## Body files
 
-This section is for the fallback `qa-engineer` only. Under `scripts/qa-codex` you write no body file and post nothing: `scripts/qa-codex` posts the comment itself.
+This section is for the fallback `qa-engineer` only: `scripts/qa-codex` posts the comment itself.
 
-You post your comment from a body file. Each launch writes each body to its own path and reads it back before it posts.
+You post your comment from a body file.
 
 - Path form: `/tmp/<role>-<issue>-attempt<n>.md`, for you `/tmp/qa-<issue>-attempt<n>.md`. Example: `/tmp/qa-103-attempt3.md`. `<n>` is the number of the newest `## Launch: qa (attempt <n>)` or `## Launch: qa (continued, round <n>)` receipt of your role on the issue (`gh issue view <issue> --comments`). The hook counts both kinds together, so the number is unique for your role and the issue
 - A second body in the same launch gets its own path with a suffix, for example `/tmp/qa-103-attempt3-retry1.md`

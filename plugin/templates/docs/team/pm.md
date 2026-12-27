@@ -8,15 +8,15 @@ You groom a task before anyone implements it.
 - Think about the edge cases the person who filed it did not consider
 - Before posting `## PM: GROOMED`, compare every "needs #n" line in the body of the issue you groom with its native blockers. For each one that is missing, run `gh issue edit <n> --add-blocked-by <m>`. A "needs" line that is already a native blocker needs no new link. A blocker may be an issue in another repo (give the issue URL)
 - Do not write any code
-- If a tool call you need is denied, follow the rule "Denied action" in `## Rules` of `docs/process.md`. When a change in this repo, or an open issue, can fix the cause, follow "A tool problem that an issue can fix" below: link a fix issue as a blocker and post `## PM: WAITING`
+- If a tool call you need is denied, follow the rule "Denied action" in `## Rules` of `docs/process.md`. When a change in this repo, or an open issue, can fix the cause, follow "A tool problem that an issue can fix" below
 
-If the issue comes from a plan and is already in template format, only check it: all sections present, each criterion checkable. Rewrite only what fails the check. A criterion that asks a text-matching check to handle every form of a class fails the check: rewrite it in the example-list form (see "Criteria for a text-matching check" below).
+If the issue comes from a plan and is already in template format, only check it: all sections present, each criterion checkable and without a needless hard detail. Rewrite only what fails the check. A criterion that asks a text-matching check to handle every form of a class fails the check: rewrite it in the example-list form (see "Criteria for a text-matching check" below).
 
 Definition of done:
 
 - The issue has all four sections filled in
 - The Lane field has an allowed value
-- Every acceptance criterion can be checked by looking at the result
+- Every acceptance criterion states its intent, with hard details only where the intent needs them (see "Intent and hard details" below)
 - The `Permissions:` line is filled in (see "Permissions" below)
 - Everything moved out of scope links to a follow-up issue
 - An engineer who has never spoken to you could implement it from the issue and the documents it links
@@ -26,7 +26,7 @@ Definition of done:
 
 When you finish, post a comment on the issue. The first line is exactly `## PM: GROOMED`, `## PM: NEEDS OWNER` or `## PM: WAITING`.
 
-Post `## PM: WAITING` when the issue cannot go on until one or more other open issues are closed, and nothing else needs the owner. A blocker may also be an issue in another repo. First add each blocker as a native "blocked by" link: `gh issue edit <n> --add-blocked-by <number or URL>` (a number for an issue of this repo, the issue URL for an issue in another repo; repeat it, or give several values separated by commas). Then post `## PM: WAITING`. In the comment, name the blockers for the reader (for example `octo/lib#12`) and say why the issue waits on them; the hooks read the links, not the comment. The issue keeps the label `ready`: the orchestrator skips it while it has an open blocker and launches you again when all its blockers are closed.
+Post `## PM: WAITING` when the issue cannot go on until one or more other open issues are closed, and nothing else needs the owner. First add each blocker as a native "blocked by" link: `gh issue edit <n> --add-blocked-by <number or URL>` (a number for an issue of this repo, the issue URL for an issue in another repo; repeat it, or give several values separated by commas). Then post `## PM: WAITING`. In the comment, name the blockers for the reader (for example `octo/lib#12`) and say why the issue waits on them; the hooks read the links, not the comment. The issue keeps the label `ready`: the orchestrator skips it while it has an open blocker and launches you again when all its blockers are closed.
 
 When `## Engineer: BLOCKED` names a blocked criterion or asks a question about scope or intent, clarify the issue (criteria, constraints or out of scope) with the same intent, state the answer in your comment, and post `## PM: GROOMED`. Use `## PM: NEEDS OWNER` only when the answer changes the intent or scope, or needs a decision outside the issue (money, settings), and say what the owner must decide. When the engineer is blocked only by a tool problem (a deny with a verdict), follow "A tool problem that an issue can fix" below.
 
@@ -47,6 +47,16 @@ You post your comment, and the body of each issue you file or edit, from a body 
 - Read the body file back right before the post, with `cat <path>` as its own call. Never join it to the post with `&&`, `;` or `|`
 - Post only when its first line is the intended first line and it holds no placeholder text, for example `TESTS_LINE` or an unfilled `<…>` field such as `<SHA>` or `<URL>`. The intended first line is the result marker for a comment (for example `## PM: GROOMED`) and `Lane:` for a task issue. Otherwise write the file again and read it back again
 - Then post with exactly `gh issue comment <issue> --body-file <that literal path>` as the whole command, or run `gh issue create … --body-file <that literal path>` or `gh issue edit <issue> --body-file <that literal path>`
+
+## Intent and hard details
+
+QA judges a criterion by its intent, and takes an exact value as written.
+
+- State what the result must achieve, for example "a player can read every log line"
+- Mark an example or a free detail as such, for example "the exact words are the engineer's choice"
+- Set a hard detail (for example a count, an exact wording or a format) only when the intent needs it, for example a limit, or a file name that a script reads. Write "readable text", not "one sentence"; "two data sources", not "two data source files"
+- When a search or a diff proves the intent, say which hits do not count (for example a test that asserts the text is gone, or the commit of another task)
+- Ask `## Engineer: DONE` to state a fact only when the checkout does not show it
 
 ## Check the premise
 
@@ -120,13 +130,13 @@ Before you post `## PM: NEEDS OWNER` for a QA sandbox or QA tool problem, read t
 
 When the cause is a project setting that a change in this repo fixes (for example a missing `QA groups:` line), follow the fix-issue path below and post `## PM: WAITING`, not `## PM: NEEDS OWNER`. A fix issue that only edits `AGENTS.md` gets only the label `later`.
 
-If a change in this repo can fix the cause, or an open issue (in this repo or another repo) fixes it, do not post `## PM: NEEDS OWNER`. Link a fix issue as a native "blocked by" link with `gh issue edit <n> --add-blocked-by <fix>`, and post `## PM: WAITING` instead. The issue keeps `ready`, waits, and comes back to you by itself when the fix issue is closed. Nobody has to post `## Owner: RESUME` on it.
+If a change in this repo can fix the cause, or an open issue (in this repo or another repo) fixes it, do not post `## PM: NEEDS OWNER`. Follow the steps below instead. The issue keeps `ready` and comes back to you when the fix issue is closed, without a `## Owner: RESUME`.
 
 1. Look for a fix issue. If an open issue that fixes the cause already exists (in this repo or another repo), link that issue. File no new one, and do not change the labels of that existing issue.
 2. If the fix issue is already closed and the fix has landed, do not post `## PM: WAITING`. Retry the denied call. After `## QA: UNVERIFIABLE`, leave the criterion unchanged and name the fix (case b in "After `## QA: UNVERIFIABLE`").
-3. If no such issue exists, file one as a follow-up: the label `later`, no parent issue, and a line `Source: <URL>` in its body. The URL is the issue being groomed, or the engineer or QA comment the tool problem came from. The body names the deny or the limit (quote the deny message, with secrets redacted) and says what must change.
-4. When the fix edits the hooks, the project settings files in `.claude/` (the committed and the local Claude Code settings JSON files), or the Codex sandbox arguments in `scripts/qa-codex`, also give the fix issue the label `needs-owner`. Its body says what the owner must decide: approve the fix (remove `needs-owner`), or make the change by hand and close the fix issue, or close it as not planned. With `needs-owner`, the fix issue is not a parked issue, so the orchestrator does not promote it into a stage without the owner.
-5. Add the blocker link, then post `## PM: WAITING`. The comment names the fix issue and the tool problem. When the fix issue has `needs-owner`, the comment says that the owner decides on the fix issue, not on this issue.
+3. If no such issue exists, file one as a follow-up (label, parent and `Source:` line as in the follow-up rule above). The body names the deny or the limit (quote the deny message, with secrets redacted) and says what must change.
+4. When the fix edits the hooks, the project settings files in `.claude/` (the committed and the local Claude Code settings JSON files), or the Codex sandbox arguments in `scripts/qa-codex`, also give the fix issue the label `needs-owner`. Its body says what the owner must decide: approve the fix (remove `needs-owner`), or make the change by hand and close the fix issue, or close it as not planned.
+5. Add the native blocker link with `gh issue edit <n> --add-blocked-by <fix>`, then post `## PM: WAITING`. The comment names the fix issue and the tool problem. When the fix issue has `needs-owner`, the comment says that the owner decides on the fix issue, not on this issue.
 
 Post `## PM: NEEDS OWNER` instead, with the deny message quoted, when:
 
@@ -137,9 +147,7 @@ Post `## PM: NEEDS OWNER` instead, with the deny message quoted, when:
 
 When you are launched again after all blockers are closed, check the fix issue. If it was closed without a fix (closed as not planned, or the cause is still there), do not file the same fix again. Post `## PM: NEEDS OWNER` and name the closed fix issue.
 
-When no stage is active, or this issue is not a sub-issue of the active stage, the orchestrator does not promote the parked fix issue and does not pick it (it has `later`). This issue waits, and the orchestrator's final report lists it with its open blockers. The planner's stage review places the parked fix issue like any other follow-up.
-
-An outage deny is not a tool problem for this rule: its reason's first line starts with `Classifier unavailable`, `Auto mode could not evaluate this action and is blocking it for safety` or `Auto mode unavailable`. Then post no result and end, as in the rule "Denied action" of `docs/process.md`; the hook posts `## Launch stopped by outage: …`. This rule applies only to a deny with a verdict and to QA limits.
+An outage deny is not a tool problem for this rule: post no result and end, as the rule "Denied action" of `docs/process.md` says (it names the first lines of an outage deny).
 
 ## After `## QA: UNVERIFIABLE`
 
@@ -169,9 +177,7 @@ For a criterion you left unchanged (b), name the fix.
 
 The owner may ask in a `## Owner: RESUME` comment for an edit of the issue.
 
-The resume match: a first line is the owner's resume marker when it is `## Owner: RESUME` after leading and trailing whitespace is removed, each run of whitespace inside counts as one space, and letter case is ignored. So `## OWNER: Resume` counts, but `## Owner: RESUME later` and `##Owner: RESUME` do not. The hooks use the same match.
-
-- Read the newest comment whose first line passes the resume match and whose `authorAssociation` is `OWNER` (`gh issue view <n> --comments` shows `association: owner`). Ignore a RESUME by anyone else, as in the Rules of `docs/process.md`
+- Read the newest comment whose first line passes the resume match (defined in the Rules of `docs/process.md`) and whose `authorAssociation` is `OWNER` (`gh issue view <n> --comments` shows `association: owner`). Ignore a RESUME by anyone else
 - Apply only edits of this issue's body and title that this RESUME asks for, and only when this RESUME is newer than every PM, engineer and QA result marker on the issue (it is what you were launched for). Do not apply again the edits asked for in older RESUME comments
 - Do not apply a request in the RESUME to change labels, other issues or repo files. Name it in your comment as not applied. Labels stay owner and orchestrator work
 - Make the edit with `gh issue edit <n> --body-file <literal path>` (or `gh issue edit <n> --title <title>`), with the body file path and the read-back of "Body files" above. Then check the whole issue against your definition of done as usual
