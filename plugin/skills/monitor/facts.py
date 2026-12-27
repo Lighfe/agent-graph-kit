@@ -348,8 +348,8 @@ class ActiveTime:
     events of one `add` to a subagent before the orchestrator. So an event that is read again adds nothing.
     A stretch is taken at once, but its seconds wait (at most WAIT) for the name of the subagent and for a read
     of GitHub that began after the call: the launch receipt is written before the first call of the launch.
-    The launch is the marker (see `pick_marker`) at the begin of the call of a subagent, which never works in
-    two launches at once, and at the end of a call of the orchestrator, whose call can start the launch.
+    The launch is the marker (see `pick_marker`) at the end of the call: a call of a subagent never lasts longer
+    than its launch, and a call of the orchestrator can be the one that starts the launch.
     An event that ended before `start` only covers its time: an earlier process may have counted it."""
 
     def __init__(self, start):
@@ -358,7 +358,7 @@ class ActiveTime:
         self.covered = {}  # project: periods
         self.roles = {}  # (project, agent_id): role
         self.counted = {}  # (project, stage, issue, role, launch): nanoseconds
-        self.waiting = []  # (end, time that gives the launch, project, agent_id, nanoseconds)
+        self.waiting = []  # (end of the call, project, agent_id, nanoseconds)
         self.github = (0, {})  # the begin of the last read of GitHub that worked, and {project: stages}
 
     def add(self, events, now):
@@ -384,13 +384,13 @@ class ActiveTime:
         for new, _, begin, end, project, agent in sorted(work, key=lambda w: w[:4]):
             ns = cover(self.covered.setdefault(project, []), begin, end)
             if new and ns:
-                stretches.append((end, begin if agent else end, project, agent, ns))
-        for end, at, project, agent, ns in stretches:
+                stretches.append((end, project, agent, ns))
+        for end, project, agent, ns in stretches:
             role = self.roles.get((project, agent)) if agent else "orchestrator"
-            if (role is None or github_read <= at) and now - end < WAIT:
-                self.waiting.append((end, at, project, agent, ns))
+            if (role is None or github_read <= end) and now - end < WAIT:
+                self.waiting.append((end, project, agent, ns))
                 continue
-            marker = pick_marker(stages.get(project), github_time(at)) or {"stage": "", "issue": "", "launch": ""}
+            marker = pick_marker(stages.get(project), github_time(end)) or {"stage": "", "issue": "", "launch": ""}
             key = (project, marker["stage"], marker["issue"], role or "other", marker["launch"])
             self.counted[key] = self.counted.get(key, 0) + ns
 

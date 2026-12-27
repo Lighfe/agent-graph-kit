@@ -245,6 +245,13 @@ def test_a_launch_soon_after_another_one_keeps_its_own_seconds():
     assert per_launch(active) == {("5", "10", "pm-1", "pm"): 50, ("5", "10", "engineer-1", "engineer"): 9}
 
 
+def test_a_first_call_that_begins_before_its_receipt_counts_for_its_launch():
+    # the clock of GitHub, which gives the time of the receipt, is one second ahead of this machine
+    active = counter(stages=[stage((10, [receipt(0, "pm"), receipt(61, "engineer")], None))])
+    active.add([request(65, 5, "b", "software-engineer")], LATER)
+    assert per_launch(active) == {("5", "10", "engineer-1", "engineer"): 5}
+
+
 def test_the_read_in_which_a_call_comes_does_not_change_its_launch():
     stages = [stage((10, [receipt(0, "pm")], 55), (11, [receipt(61, "pm")], None))]
     calls = [request(50, 50, "a", "pm"), request(70, 9, "b", "pm"), tool(75, 5, "b")]
