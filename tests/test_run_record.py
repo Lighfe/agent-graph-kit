@@ -434,8 +434,30 @@ def test_orchestrator_no_usable_usage_no_line(tmp_path, monkeypatch, capsys):
     assert "no orchestrator line" in capsys.readouterr().out
 
 
+def stop_walk_at(top, monkeypatch):
+    """Ignore a project folder above `top`: the real walk goes up to `/`, where stray `*.jsonl` files can lie."""
+    real = rr.project_folder
+
+    def inside_top(folder):
+        found = real(folder)
+        return found if found and found.is_relative_to(top.resolve()) else None
+
+    monkeypatch.setattr(rr, "project_folder", inside_top)
+
+
 def test_orchestrator_no_main_transcript_says_so(tmp_path, monkeypatch, capsys):
+    stop_walk_at(tmp_path, monkeypatch)
     assert orch(run(tmp_path, [one_issue()], monkeypatch, keep_orch=True)) == {}
+    assert "No main-session transcript found" in capsys.readouterr().out
+
+
+def test_orchestrator_no_main_transcript_with_stray_file_above(tmp_path, monkeypatch, capsys):
+    (tmp_path / "stray.jsonl").write_text("{}\n")
+    top = tmp_path / "top"
+    folder = top / "tr"
+    folder.mkdir(parents=True)
+    stop_walk_at(top, monkeypatch)
+    assert orch(run(tmp_path, [one_issue()], monkeypatch, folder=folder, keep_orch=True)) == {}
     assert "No main-session transcript found" in capsys.readouterr().out
 
 
