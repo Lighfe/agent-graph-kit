@@ -1,7 +1,9 @@
 # Tests of agk.yml for `promtool test rules` (issue #312). The extension is .yaml on purpose: the
 # rule glob of prometheus.yml is *.yml, so Prometheus does not load this file as a rule file.
-# All data is synthetic. Each series has two samples one minute apart (0 at 0m, the value of the
-# minute at 1m), so the delta of the minute is exact. The rules are evaluated at 1m.
+# All data is synthetic. In the first cases each series has two samples one minute apart (0 at 0m, the
+# value of the minute at 1m), so the delta of the minute is exact. The rules are evaluated at 1m.
+# The cases with restart or pause in the name (issue #343) have one sample per minute (_ is a missing
+# sample). They are evaluated at 20m and look at every sample that the rule recorded until then.
 #   docker run --rm -v "$PWD":/r --entrypoint promtool prom/prometheus:v3.15.0 test rules /r/agk_test.yaml
 rule_files:
   - agk.yml
@@ -100,3 +102,134 @@ tests:
             value: 40
           - labels: 'agk:active_seconds:1m{agk_project="q", role="qa-claude"}'
             value: 60
+
+  - name: tokens_restart_lower_value_after_pause
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '100 400 _x7 50 80'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 480
+      - expr: 'min_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 0
+
+  - name: tokens_restart_higher_value_after_pause
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '100 400 _x7 900 950'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 1350
+      - expr: 'min_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 0
+
+  - name: tokens_short_pause_is_no_restart
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '100 400 _x4 900 950'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 950
+      - expr: 'min_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 0
+
+  - name: tokens_restart_fall_without_pause
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '100 400 50 80'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 480
+      - expr: 'min_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1", kind="output", model="m"}'
+            value: 0
+
+  # input 1350 in full, 940 of it cached; output starts again lower, the two others higher
+  - name: codex_restart_after_pause
+    interval: 1m
+    input_series:
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="input"}'
+        values: '100 400 _x7 900 950'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="cached_input"}'
+        values: '80 300 _x7 600 640'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="output"}'
+        values: '10 40 _x7 5 9'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="input"}'
+            value: 410
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="cache_read"}'
+            value: 940
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="output"}'
+            value: 49
+      - expr: 'min_over_time(agk:tokens:1m[1h])'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="input"}'
+            value: 0
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="cache_read"}'
+            value: 0
+          - labels: '{agk_project="p", stage="s1", issue="10", role="qa-codex", launch="l1", kind="output"}'
+            value: 0
+
+  # the sum of the alert "Runaway issue" (agk-alerts.yaml): Claude 480 + 1350, Codex 1350 + 49
+  - name: runaway_issue_sum_after_restarts
+    interval: 1m
+    input_series:
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="output"}'
+        values: '100 400 _x7 50 80'
+      - series: 'claude_code_token_usage_tokens_total{agk_project="p", model="m", query_source="subagent", agent_name="software-engineer", type="cacheRead"}'
+        values: '100 400 _x7 900 950'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="input"}'
+        values: '100 400 _x7 900 950'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="cached_input"}'
+        values: '80 300 _x7 600 640'
+      - series: 'codex_turn_token_usage_sum{agk_project="p", token_type="output"}'
+        values: '10 40 _x7 5 9'
+      - series: 'agk_marker{agk_project="p", stage="s1", issue="10", role="engineer", launch="l1"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'sum by (agk_project, issue) (sum_over_time(agk:tokens:1m{issue!=""}[365d]))'
+        eval_time: 20m
+        exp_samples:
+          - labels: '{agk_project="p", issue="10"}'
+            value: 3229

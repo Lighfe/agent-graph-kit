@@ -33,3 +33,21 @@ def test_rules_have_promtool_tests():
 def test_test_file_is_not_a_rule_file():
     assert not list(RULES.glob("*_test.yml"))
     assert (RULES / "agk_test.yaml").is_file()
+
+
+def test_tokens_rule_counts_a_restarted_counter_in_full():
+    # Issue #343: the Collector starts a counter again after a pause of more than 5 minutes. The promtool
+    # cases check the behaviour; this test checks that every term of the rule has the same form.
+    text = (RULES / "agk.yml").read_text()
+    rule = text[text.index("- record: agk:tokens:1m"):text.index("- record: agk:active_seconds:1m")]
+    counter = r'(?:claude_code_token_usage_tokens_total|codex_turn_token_usage_sum\{token_type="\w+"\})'
+    term = rf"\(\(\(({counter}) - last_over_time\(\1\[5m\] offset 1m\)\) >= 0\) or \1\)"
+    assert len(re.findall(term, rule)) == 14  # with and without a marker: 1 Claude and 6 Codex terms each
+    assert not re.search(counter, re.sub(term, "", rule))
+
+
+def test_promtool_case_uses_the_sum_of_the_runaway_issue_alert():
+    alerts = RULES.parents[1] / "grafana" / "provisioning" / "alerting" / "agk-alerts.yaml"
+    expr = 'sum by (agk_project, issue) (sum_over_time(agk:tokens:1m{issue!=""}[365d]))'
+    assert expr in (RULES / "agk_test.yaml").read_text()
+    assert expr in alerts.read_text(encoding="utf-8").replace('\\"', '"')
