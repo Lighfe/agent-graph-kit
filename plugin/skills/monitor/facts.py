@@ -300,7 +300,7 @@ SECOND = 10**9
 ACTIVE_INTERVAL = 10.0
 SEED = 24 * 3600 * SECOND  # how far back the first read goes, to know what an earlier process counted
 READ_OVERLAP = 600 * SECOND  # each read goes back this far before the last one, for events that come late
-ROLE_WAIT = 120 * SECOND  # how long an event of a subagent with no known name waits for the name
+ROLE_WAIT = 120 * SECOND  # how long the seconds of a subagent with no known name wait for the name
 PAGE = 5000  # the default max_entries_limit_per_query of Loki
 # `keep` leaves out all other fields: no account data, session id, command text or file path is read.
 EVENTS = ('{agk_project=~".+"} |~ "^claude_code[.](api_request|tool_result)$"'
@@ -333,6 +333,7 @@ class ActiveTime:
 
     A stretch of time counts once per project: it goes to the role that was counted first, and among the
     events of one `add` to a subagent before the orchestrator. So an event that is read again adds nothing.
+    A subagent with no known name takes its stretch at once; only its role waits for the name.
     An event that ended before `start` only covers its time: an earlier process may have counted it."""
 
     def __init__(self, start):
@@ -341,6 +342,7 @@ class ActiveTime:
         self.covered = {}  # project: periods
         self.roles = {}  # (project, agent_id): role
         self.counted = {}  # (project, role): nanoseconds
+        self.waiting = []  # (time, project, agent_id, nanoseconds): stretches of subagents with no known name
 
     def add(self, events, now):
         """Count `events`, a list of (time, fields)."""
@@ -357,19 +359,22 @@ class ActiveTime:
                 continue
             if not math.isfinite(duration) or duration <= 0:
                 continue
-            project, agent = f.get("agk_project", ""), f.get("agent_id")
-            role = self.roles.get((project, agent)) if agent else "orchestrator"
-            if t > self.start and role is None:
-                if now - t < ROLE_WAIT:
-                    continue  # the next read gives it again
-                role = "other"
             begin = max(t - round(duration * 1e6), self.floor)
-            work.append((t > self.start, role == "orchestrator", begin, t, project, role))
+            work.append((t > self.start, not f.get("agent_id"), begin, t, f.get("agk_project", ""), f.get("agent_id")))
         # first the time before the start, then the subagents, then the orchestrator
-        for new, _, begin, end, project, role in sorted(work, key=lambda w: w[:4]):
-            seconds = cover(self.covered.setdefault(project, []), begin, end)
-            if new:
-                self.counted[(project, role)] = self.counted.get((project, role), 0) + seconds
+        stretches, self.waiting = self.waiting, []
+        for new, _, begin, end, project, agent in sorted(work, key=lambda w: w[:4]):
+            ns = cover(self.covered.setdefault(project, []), begin, end)
+            if new and ns:
+                stretches.append((end, project, agent, ns))
+        for t, project, agent, ns in stretches:
+            role = self.roles.get((project, agent)) if agent else "orchestrator"
+            if role is None:
+                if now - t < ROLE_WAIT:
+                    self.waiting.append((t, project, agent, ns))
+                    continue
+                role = "other"
+            self.counted[(project, role)] = self.counted.get((project, role), 0) + ns
 
     def seconds(self):
         return {key: ns / SECOND for key, ns in self.counted.items()}

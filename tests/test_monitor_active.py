@@ -109,7 +109,7 @@ def test_subagent_with_an_unknown_name_waits_and_then_counts_as_other():
     call = tool(20, 10, "a")
     active.add([call], T0 + 25 * S)
     assert seconds(active) == {}
-    # the name comes with the next read, which gives the waiting event again
+    # the name comes with the next read, which gives the waiting event again: it still counts once
     active.add([call, request(10, 10, "a", "pm")], T0 + 35 * S)
     assert seconds(active) == {"pm": 20}
     late = tool(520, 10, "b")
@@ -117,7 +117,6 @@ def test_subagent_with_an_unknown_name_waits_and_then_counts_as_other():
     assert seconds(active) == {"pm": 20}
     active.add([late], T0 + 520 * S + facts.ROLE_WAIT)
     assert seconds(active) == {"pm": 20, "other": 10}
-    assert facts.ROLE_WAIT < facts.READ_OVERLAP  # a waiting event is read again until it counts
 
 
 @pytest.mark.parametrize("source", ["prompt_suggestion", "generate_session_title"])
@@ -139,6 +138,47 @@ def test_subagent_wins_over_the_orchestrator_when_both_are_known():
     events = [request(30, 30), request(20, 10, "a", "pm")]
     assert count(events) == {"pm": 10, "orchestrator": 20}
     assert count(events[::-1]) == {"pm": 10, "orchestrator": 20}
+
+
+def test_subagent_with_no_known_name_yet_wins_over_the_orchestrator():
+    # both calls are known in the first read, only the name of the subagent comes later
+    calls = [request(30, 30), tool(20, 10, "a")]
+    named = request(38, 3, "a", "software-engineer")
+    active = facts.ActiveTime(T0)
+    active.add(calls, T0 + 35 * S)
+    assert seconds(active) == {"orchestrator": 20}
+    active.add(calls + [named], T0 + 40 * S)
+    assert seconds(active) == {"orchestrator": 20, "engineer": 13}
+
+
+def test_subagent_whose_name_never_comes_keeps_its_stretch_as_other():
+    calls = [request(30, 30), tool(20, 10, "a")]
+    active = facts.ActiveTime(T0)
+    active.add(calls, T0 + 35 * S)
+    active.add([], T0 + 20 * S + facts.ROLE_WAIT - 1)
+    assert seconds(active) == {"orchestrator": 20}
+    active.add([], T0 + 20 * S + facts.ROLE_WAIT)  # also when the read does not give the event again
+    assert seconds(active) == {"orchestrator": 20, "other": 10}
+    # a name after that changes nothing that is counted: a counter never falls
+    active.add(calls + [request(200, 5, "a", "pm")], T0 + 205 * S)
+    assert seconds(active) == {"orchestrator": 20, "other": 10, "pm": 5}
+
+
+def test_a_waiting_stretch_is_kept_against_a_later_call_of_the_orchestrator():
+    active = facts.ActiveTime(T0)
+    active.add([tool(20, 10, "a")], T0 + 25 * S)
+    active.add([request(30, 30)], T0 + 35 * S)
+    active.add([request(38, 3, "a", "pm")], T0 + 40 * S)
+    assert seconds(active) == {"orchestrator": 20, "pm": 13}
+
+
+def test_the_time_of_the_name_does_not_change_the_seconds():
+    calls = [request(30, 30), tool(20, 10, "a"), tool(45, 20, "b"), request(60, 25)]
+    names = [request(62, 1, "a", "pm"), request(64, 1, "b", "planner")]
+    active = facts.ActiveTime(T0)
+    for i in range(3):
+        active.add(calls + names[:i], T0 + (65 + 10 * i) * S)
+    assert seconds(active) == count(calls + names) == {"orchestrator": 30, "pm": 11, "planner": 21}
 
 
 def test_a_stretch_stays_with_the_role_that_was_counted_first():
