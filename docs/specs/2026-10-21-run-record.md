@@ -88,6 +88,13 @@ The owner can hand-enter the percent of the session limit used at the start and 
 
 `retry` counts launches per role group on an issue. Both lines of a launch with two models carry the same value. A `qa-codex` line counts the `## Launch: qa (...)` receipts on its issue at or before the line's `time`, minus 1 (never below 0), so a QA launch that left no Codex usage line still counts. It does not say why a launch was repeated (a QA FAIL, a miss, a limit stop). The report shows the count and claims nothing more.
 
+`qa-codex` lines written before #275 have `retry` 0 on every launch. `run_record.py fix-retry --project <owner/name> --issues <issues.json>` corrects them with the same receipt rule; the time of a stored line is its `end`. The record holds no receipts, so a reader cannot compute the value itself.
+
+- It appends a copy of each line with a wrong `retry`, with the same `id` and every other field unchanged (also `start`), and rewrites nothing. A reader takes the last line per `id`, so it sees the corrected value. A second run appends nothing
+- It changes only `qa-codex` lines of `--project`. A line whose issue is not in `--issues`, or that has no QA receipt at or before its `end`, keeps its value
+- It prints how many lines it corrected and how many it left for a missing issue or receipt. Without a record file it corrects 0 lines, exits 0 and creates no file. A `--project` not of the form `owner/name` exits 2 and writes nothing
+- It is a one-time repair by hand, not a step of the loop
+
 ## What the report shows (the minimum)
 
 For a stage and for the record as a whole, from the file: tokens per role, per issue, per model, per project; weighted totals per stage and provider; time per issue; escalations; retries. Read-only, Markdown to stdout, as `run_report.py` does.

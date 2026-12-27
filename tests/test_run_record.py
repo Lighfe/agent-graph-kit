@@ -603,3 +603,109 @@ def test_write_needs_owner_and_name(tmp_path, monkeypatch, capsys, project):
     assert rr.main(argv) == 2
     assert "owner/name" in capsys.readouterr().err
     assert not rec.exists() and not Path(os.environ["STEPS_FILE"]).exists()
+
+
+# --- fix-retry: correct `retry` on old Codex QA lines (#295) -----------------------------------
+
+def load_module(name, path):
+    s = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(s)
+    s.loader.exec_module(module)
+    return module
+
+
+def old_line(n=5, end="2026-10-21T11:00:00Z", project="o/r", **kw):
+    """A stored Codex QA line as the writer wrote it before #275: `retry` 0, `start` equal to `end`."""
+    row = {"v": 1, "id": f"{project}:codex:{n}:{end}", "project": project, "stage": 9, "issue": n,
+           "role": QA_CODEX, "provider": "codex", "model": "gpt-x", "effort": "high", "input_tokens": 100,
+           "output_tokens": 7, "cache_creation_tokens": 0, "cache_read_tokens": 60, "start": end, "end": end,
+           "retry": 0, "estimate": False, "source": "codex-record"}
+    return {**row, **kw}
+
+
+def fix(tmp_path, monkeypatch, issues, rows=None, project="o/r"):
+    """Run `fix-retry` on a record with these rows; return (record path, old text, exit code)."""
+    rec = tmp_path / "state" / "run-record.jsonl"
+    monkeypatch.setenv("RUN_RECORD_FILE", str(rec))
+    if rows is not None:
+        write(rec, rows)
+    old = rec.read_text() if rec.exists() else None
+    code = rr.main(["fix-retry", "--project", project, "--issues", str(issues_file(tmp_path, issues))])
+    return rec, old, code
+
+
+def appended(rec, old):
+    text = rec.read_text()
+    assert text.startswith(old)
+    return [json.loads(x) for x in text[len(old):].splitlines()]
+
+
+def test_fix_retry_readers_see_the_corrected_line(tmp_path, monkeypatch, capsys):
+    stored = old_line()
+    rec, old, code = fix(tmp_path, monkeypatch, [qa_issue(QA3[:2])], [stored])
+    assert code == 0
+    assert "Corrected 1 " in capsys.readouterr().out
+    assert appended(rec, old) == [{**stored, "retry": 1}]
+    from_monitor = load_module("fix_retry_data", "plugin/skills/monitor/data.py").load_record(rec)
+    from_report, skipped = load_module("fix_retry_report", "scripts/run_report.py").read_record(rec)
+    assert from_monitor == from_report == [{**stored, "retry": 1}]
+    assert skipped == 0
+
+
+def test_fix_retry_keeps_unknown_fields(tmp_path, monkeypatch):
+    stored = old_line(note="x")
+    rec, old, _ = fix(tmp_path, monkeypatch, [qa_issue(QA3)], [stored])
+    assert appended(rec, old) == [{**stored, "retry": 1}]
+
+
+def test_fix_retry_second_run_appends_nothing(tmp_path, monkeypatch, capsys):
+    fix(tmp_path, monkeypatch, [qa_issue(QA3)], [old_line()])
+    capsys.readouterr()
+    rec, old, code = fix(tmp_path, monkeypatch, [qa_issue(QA3)])
+    assert code == 0 and rec.read_text() == old
+    assert "Corrected 0 " in capsys.readouterr().out
+
+
+def test_fix_retry_leaves_correct_claude_and_other_project_lines(tmp_path, monkeypatch, capsys):
+    rows = [old_line(end="2026-10-21T10:10:00Z"),  # the first QA launch: 0 is correct
+            old_line(end="2026-10-21T11:30:00Z", retry=2),  # correct already
+            old_line(id="o/r:agent-a:claude-x", role="qa", provider="claude", source="transcript"),
+            old_line(project="x/y")]
+    rec, old, code = fix(tmp_path, monkeypatch, [qa_issue(QA3)], rows)
+    assert code == 0 and rec.read_text() == old
+    out = capsys.readouterr().out
+    assert "Corrected 0 " in out and "left 0 " in out
+
+
+def test_fix_retry_keeps_value_without_issue_or_receipt(tmp_path, monkeypatch, capsys):
+    rows = [old_line(77, retry=2),  # issue not in the --issues file
+            old_line(5, end="2026-10-21T09:00:00Z", retry=2),  # before the first QA receipt
+            old_line(6, retry=2)]  # issue without a QA receipt
+    issues = [qa_issue(QA3), one_issue(6, [("pm", "2026-10-21T10:00:00Z")])]
+    rec, old, code = fix(tmp_path, monkeypatch, issues, rows)
+    assert code == 0 and rec.read_text() == old
+    out = capsys.readouterr().out
+    assert "Corrected 0 " in out and "left 3 " in out
+
+
+def test_fix_retry_after_a_half_written_last_line(tmp_path, monkeypatch):
+    rec = tmp_path / "state" / "run-record.jsonl"
+    write(rec, [old_line()])
+    rec.write_text(rec.read_text() + '{"v":1,"id":"cut')
+    rec, old, _ = fix(tmp_path, monkeypatch, [qa_issue(QA3)])
+    text = rec.read_text()
+    assert text.startswith(old + "\n")
+    assert json.loads(text[len(old):]) == {**old_line(), "retry": 1}
+
+
+def test_fix_retry_without_record_file(tmp_path, monkeypatch, capsys):
+    rec, _, code = fix(tmp_path, monkeypatch, [qa_issue(QA3)])
+    assert code == 0 and not rec.exists() and not rec.parent.exists()
+    assert "Corrected 0 " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("project", ["quack-rl", "a/b/c", ""])
+def test_fix_retry_needs_owner_and_name(tmp_path, monkeypatch, capsys, project):
+    rec, old, code = fix(tmp_path, monkeypatch, [qa_issue(QA3)], [old_line(project=project)], project=project)
+    assert code == 2 and rec.read_text() == old
+    assert "owner/name" in capsys.readouterr().err

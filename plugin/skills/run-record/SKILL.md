@@ -25,3 +25,13 @@ This skill keeps the cost of every subagent launch after Claude Code deletes its
 The record file is `$RUN_RECORD_FILE`, else `$XDG_STATE_HOME/agent-graph-kit/run-record.jsonl`, else `~/.local/state/agent-graph-kit/run-record.jsonl`. Spec: `docs/specs/2026-10-21-run-record.md`.
 
 To enter the percent of the session limit used at the start or end of a stage by hand: `uv run --script "${CLAUDE_SKILL_DIR}/run_record.py" limit --project <name> --stage <n> --point start|end --percent <0-100> --plan <text>`. It appends to `run-record-limits.jsonl` next to the record (`$RUN_RECORD_LIMITS_FILE` sets the whole path). `scripts/run_report.py --record <file> --limits <file>` prints the percent next to the weighted total; the weights are in `docs/run-weights.json`.
+
+## Correct old `retry` values (one time)
+
+Codex QA lines (role `qa-codex`) that were written before issue #275 of the kit have `retry` 0, also when they are a repeated QA launch. `write` does not correct them, because it skips an `id` that is in the file. This command does, for one project:
+
+```bash
+uv run --script "${CLAUDE_SKILL_DIR}/run_record.py" fix-retry --project <owner/name> --issues <issues.json>
+```
+
+`--issues` has the same form as for `write`; include every issue that has a Codex QA line. The command computes `retry` from the `## Launch: qa (...)` receipts at or before the `end` of the line. For each line with another value it appends a copy with the same `id` and the correct `retry`. It rewrites nothing: readers take the last line per `id`. A line whose issue is not in `--issues`, or that has no such receipt, keeps its value. The command prints how many lines it corrected and how many it left for that reason. A second run appends nothing. It is a repair by hand, not a step of the loop.

@@ -6,6 +6,7 @@
 
   uv run --script run_record.py write --project <owner/name> --stage <n> --issues <issues.json> --transcripts <folder>
       [--codex-runs <folder>]
+  uv run --script run_record.py fix-retry --project <owner/name> --issues <issues.json>
 
 Reads local files only and calls no network. It appends to the record file and writes no prompt
 text, comment text or output text. Spec: docs/specs/2026-10-21-run-record.md
@@ -349,6 +350,14 @@ def window(issue, now=None):
     return start, close_time(issue) or now or datetime.now(timezone.utc)
 
 
+def codex_launch(issue, t):
+    """Return (retry, receipt time) of the QA launch that a Codex run at time `t` belongs to, or None
+    when the issue has no QA launch receipt at or before `t`. `retry` is the number of these receipts
+    minus 1; the receipt is the newest of them. Used by `write` and `fix-retry`."""
+    before = [r for r in receipts(issue).get(role_group("qa-codex"), []) if r <= t]
+    return (len(before) - 1, before[-1]) if before else None
+
+
 def codex_lines(usage_file, issues, project, stage):
     """Return (lines, skipped): one qa-codex line per Codex record line inside the window of its issue."""
     lines, skipped = [], 0
@@ -356,7 +365,7 @@ def codex_lines(usage_file, issues, project, stage):
         raws = Path(usage_file).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
         return lines, skipped
-    windows, qa_receipts = {}, {}
+    windows = {}
     for raw in raws:
         if not raw.strip():
             continue
@@ -375,16 +384,13 @@ def codex_lines(usage_file, issues, project, stage):
             continue
         if n not in windows:
             windows[n] = window(issues[n])
-            qa_receipts[n] = receipts(issues[n]).get(role_group("qa-codex"), [])
         w = windows[n]
         if w is None or not w[0] <= t <= w[1]:
             skipped += 1
             continue
-        # retry: QA launch receipts on the issue at or before this Codex line, minus 1
-        before = [r for r in qa_receipts[n] if r <= t]
-        retry = max(0, len(before) - 1)
-        # start: the newest QA launch receipt at or before this Codex line (the launch of this run)
-        start = iso(before[-1]) if before else when
+        launch = codex_launch(issues[n], t)
+        retry = launch[0] if launch else 0
+        start = iso(launch[1]) if launch else when
         row = {"v": VERSION, "id": f"{project}:codex:{n}:{when}", "project": project, "stage": stage,
                "issue": n, "role": "qa-codex", "provider": "codex", "model": d.get("model"),
                "effort": d.get("effort"), "input_tokens": int(d.get("input_tokens") or 0),
@@ -454,6 +460,35 @@ def append_lines(lines):
     return written
 
 
+def fix_retry(project, issues):
+    """Append a corrected copy of each stored qa-codex line of `project` with a wrong `retry`
+    (lines written before issue #275). Return (corrected, left).
+
+    The copy has the same `id`, and a reader takes the last line per `id`; no old line is changed.
+    `left` counts the lines without the data to compute the value: the issue is not in `issues`, or
+    it has no QA launch receipt at or before the `end` of the line. They keep their value."""
+    path = record_path()
+    last = {r["id"]: r for r in read_records(path) or [] if r.get("id") is not None}
+    fixed, left = [], 0
+    for line in last.values():
+        if line.get("role") != "qa-codex" or line.get("project") != project:
+            continue
+        issue = issues.get(line.get("issue"))
+        try:
+            launch = codex_launch(issue, parse_time(line.get("end"))) if issue else None
+        except ValueError:  # no usable `end`
+            launch = None
+        if launch is None:
+            left += 1
+        elif launch[0] != line.get("retry"):
+            fixed.append({**line, "retry": launch[0]})
+    if fixed:
+        cut = not path.read_bytes().endswith(b"\n")  # a half-written last line: start on a new line
+        with path.open("a", encoding="utf-8") as f:
+            f.write("\n" * cut + "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in fixed))
+    return len(fixed), left
+
+
 def write_steps(paths, project, stage, codex_runs=None, issues=None):
     """Write the step rows of these transcripts with the monitor skill's extractor (issue #263),
     and the Codex QA step rows of the stream files of `issues` in `codex_runs` (issue #272).
@@ -495,6 +530,9 @@ def main(argv=None):
     w.add_argument("--codex-runs", help="folder of the Codex QA event streams for the step rows; default: "
                    "$CODEX_RUNS_DIR, else $XDG_STATE_HOME/agent-graph-kit/codex-runs, else "
                    "~/.local/state/agent-graph-kit/codex-runs")
+    fix = sub.add_parser("fix-retry", help="correct `retry` on stored qa-codex lines of a project (one-time repair)")
+    fix.add_argument("--project", required=True, help="owner/name")
+    fix.add_argument("--issues", required=True, help="JSON file, as for write")
     lim = sub.add_parser("limit", help="enter the percent of the session limit used at the start or end of a stage")
     lim.add_argument("--project", required=True)
     lim.add_argument("--stage", type=int, required=True)
@@ -509,6 +547,11 @@ def main(argv=None):
         print(f"run_record: {error}", file=sys.stderr)
         return 2
     issues = load_issues(args.issues)
+    if args.cmd == "fix-retry":
+        corrected, left = fix_retry(args.project, issues)
+        print(f"Corrected {corrected} qa-codex lines of {args.project} in {record_path()}; left {left} as they are "
+              "(issue not in --issues, or no QA launch receipt at or before the end of the line)")
+        return 0
     lines, step_paths = [], []
     if Path(args.transcripts).is_dir():
         lines = build_lines(args.project, args.stage, issues, args.transcripts, step_paths)
