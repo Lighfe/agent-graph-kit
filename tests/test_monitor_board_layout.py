@@ -417,7 +417,7 @@ def test_queries_of_issue_336_have_promtool_cases():
         # promtool has a small limit of samples in memory, too small for a year of minutes
         expr = expr.replace("[365d:1m]", "[1h:1m]")
         for name, value in {"__rate_interval_ms": "3600000", "__rate_interval": "1h", "__range": "1h", "project": "p",
-                            "stage": "s1", "issue": "10", "launch_ago": "2190", "launch": "engineer-1", **values}.items():
+                            "stage": "s1", "issue": "10", "launch_ago": "2100", "launch": "engineer-1", **values}.items():
             expr = expr.replace("$" + name, value)
         assert "$_" not in expr
         return expr
@@ -898,21 +898,21 @@ def test_history_launch_list_is_the_launches_table():
     assert v["includeAll"] is False and v["multi"] is False and "current" not in v and "allowCustomValue" not in v
 
 
-BEFORE, AFTER = 270, 210  # seconds of margin before the first and after the last tokens of a launch
+MARGIN = 300  # seconds before the first and after the last tokens of a launch: the 5 minutes that are allowed
 
 
 def _launch_window(now, first, last, load=0.0):
     """The steps range Grafana makes from the board: timeFrom launch_span, timeShift launch_ago, both computed
     from the absolute sample times when the board loads (the formulas of the two hidden variables). The panels ask
     some time (load) after the variables."""
-    ago = max(math.floor(now - last - AFTER), 0)
-    span = math.ceil(now - ago - first + BEFORE)
+    ago = max(math.floor(now - last - MARGIN), 0)
+    span = math.ceil(now - ago - first + MARGIN)
     return now + load - ago - span, now + load - ago
 
 
 def test_history_launch_window():
     """Issue #336: the window comes from the tokens of the launch, only of the role that fits its name, and has a
-    margin of at most 5 minutes on each side. The promtool case runs the two queries."""
+    margin of 5 minutes on each side. The promtool case runs the two queries."""
     parts = []
     for role, name in (('role="pm"', "pm"), ('role="engineer"', "engineer"), ('role=~"qa-codex|qa-claude"', "qa")):
         x = f'agk:tokens:1m{{agk_project="$project",issue="$issue",launch="$launch",{role},launch=~"{name}-[0-9]+"}}'
@@ -920,9 +920,9 @@ def test_history_launch_window():
         parts.append(f"(timestamp({x}) and {x} != 0)")
     at = f"({' or '.join(parts)})[365d:1m]"
     assert history_variable("launch_ago") == (
-        f"clamp_min(floor(time() - max(max_over_time({at})) - {AFTER}), 0) or vector(0)")
+        f"clamp_min(floor(time() - max(max_over_time({at})) - {MARGIN}), 0) or vector(0)")
     assert history_variable("launch_span") == (
-        f"ceil(time() - $launch_ago - min(min_over_time({at})) + {BEFORE}) or vector(86400)")
+        f"ceil(time() - $launch_ago - min(min_over_time({at})) + {MARGIN}) or vector(86400)")
     for v in history()["templating"]["list"]:
         # computed again at each load and refresh: with the value in the URL, Grafana would keep the old one on a
         # reload, and the window would move by the time that went by
@@ -930,16 +930,30 @@ def test_history_launch_window():
         assert (v.get("skipUrlSync", False), v["refresh"]) == ((True, 2) if hidden else (False, 1)), v["name"]
     regex = next(x["regex"] for x in history()["templating"]["list"] if x["name"] == "launch_ago")
     assert re.match(regex.strip("/").replace("(?<", "(?P<"), "{} 1845 1794585525738").group("value") == "1845"
-    # the same window after a reload at any later time, and it holds the calls around the tokens: in the stored
-    # launches the first call was up to 240 s before the first tokens, the last one up to 203 s after the last
+    # calls 280 s before the first and 220 s after the last tokens are in the window
+    start, end = _launch_window(5000, 600, 1200)
+    assert (start, end) == (300, 1500) and start <= 320 and 1420 <= end
+    # the same window after a reload at any later time, to within the seconds that the panels ask after the variables
     first, last = 1000.2, 1600.2
-    for now in (1811, 1815.3, 2600.7, 1000 + 86400 * 30):
-        start, end = _launch_window(now, first, last, load=5)
-        assert first - 300 <= start <= first - 241 and last + 203 <= end <= last + 300, now
+    for now in (1901, 1905.3, 2600.7, 1000 + 86400 * 30):
+        for load in (0, 5):
+            start, end = _launch_window(now, first, last, load=load)
+            assert -1 <= start - load - (first - MARGIN) <= 0 and 0 <= end - load - (last + MARGIN) < 1, now
     # a launch in work: up to now, with the same start
     for now in (1600.9, 1700.3):
         start, end = _launch_window(now, first, last)
-        assert first - 300 <= start <= first - 241 and end == now, now
+        assert -1 <= start - (first - MARGIN) <= 0 and end == now, now
+
+
+def test_history_launch_window_margins_in_the_texts():
+    """The panels, the skill and the spec name the same margin, and none says that every call is always inside: a
+    call further away from the tokens than the margin is not."""
+    texts = [htop()[title]["description"] for title in ("Steps of the launch", "Steps of the launch (table)")]
+    texts.append((SKILL / "SKILL.md").read_text(encoding="utf-8").split("- Time ranges:")[1].split("\n")[0])
+    texts.append((ROOT / "docs/specs/2026-11-13-otel-monitoring-boards.md").read_text(encoding="utf-8").split("**Drill-down**")[1].split("\n")[0])
+    for text in texts:
+        assert "from 5 minutes before the first to 5 minutes after the last tokens of the launch" in text
+        assert "more than 5 minutes" in text and "4.5" not in text and "3.5" not in text
 
 
 NO_AGENT = 'label_replace(vector(0), "agent_id", "none", "", "")'

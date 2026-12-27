@@ -77,7 +77,7 @@ def test_docs_say_what_the_panels_of_issue_336_show():
     # the steps window: the tokens of the launch, not its active seconds
     assert "`agk:tokens:1m`" in hist and "agk:active_seconds:1m" not in hist
     boards = (ROOT / "plugin/skills/monitor/grafana/boards/history.json").read_text()
-    assert boards.count("4.5 minutes before the first to 3.5 minutes after the last tokens of the launch in agk:tokens:1m") == 2
+    assert boards.count("5 minutes before the first to 5 minutes after the last tokens of the launch in agk:tokens:1m") == 2
     checked = _section(skill, "## Checked on real data")
     assert "docs/evidence/336-board-query-fixes.md" in checked and "Counters with one sample" not in checked
     assert (ROOT / "docs/evidence/336-board-query-fixes.md").is_file()
