@@ -306,7 +306,7 @@ def test_project_pattern_matches_only_listed_projects():
         board.project_pattern([{"project": "x", "repo": "/"}])
 
 
-PROMPT_ATTRIBUTES = ["prompt", "user_prompt", "response", "response_text", "output_text",
+PROMPT_ATTRIBUTES = ["prompt", "prompt_text", "user_prompt", "response", "response_text", "output_text",
                      "assistant_message", "last_assistant_message"]
 
 

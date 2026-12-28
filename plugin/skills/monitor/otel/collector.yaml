@@ -41,6 +41,7 @@ processors:
       - context: log
         statements:
           - delete_key(attributes, "prompt")
+          - delete_key(attributes, "prompt_text")
           - delete_key(attributes, "user_prompt")
           - delete_key(attributes, "response")
           - delete_key(attributes, "response_text")
