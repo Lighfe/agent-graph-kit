@@ -66,6 +66,17 @@ def test_docs_say_how_the_boards_find_the_role_of_a_tool_call():
     assert (ROOT / "docs/evidence/334-tool-calls-per-launch.md").is_file()
 
 
+def test_docs_say_which_parts_of_the_tool_input_are_stored():
+    # Issue #352: the Collector keeps only the target of a tool call
+    skill = (ROOT / "plugin/skills/monitor/SKILL.md").read_text()
+    living = _section((ROOT / "docs/specs/agent-graph-kit.md").read_text(), "## Monitoring stack (optional)")
+    for text in (_section(skill, "## Monitoring stack (optional)"), _section(skill, "## The history board"), living):
+        (line,) = [x for x in text.splitlines() if "`tool_input`" in x]
+        assert "only the keys `file_path` and `command`" in line
+        assert re.search(r"[Ee]vents stored before [^.;]*issue #352\)? still hold", line)
+        assert "`tool_input` also holds" not in line
+
+
 def test_docs_say_what_the_panels_of_issue_336_show():
     skill = (ROOT / "plugin/skills/monitor/SKILL.md").read_text()
     spec = (ROOT / "docs/specs/2026-11-13-otel-monitoring-boards.md").read_text()

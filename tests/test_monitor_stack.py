@@ -323,6 +323,38 @@ def test_collector_no_prompt_attributes():
     assert procs.index("filter/agk_projects") < procs.index("transform/no_prompts") < procs.index("batch")
 
 
+# Issue #352: of the input of a Claude Code tool call only the target is stored. The order matters: the attribute is
+# deleted before the value is parsed, so a value that is not a JSON object is never kept.
+TOOL_INPUT_STATEMENTS = [
+    'set(cache["raw"], attributes["tool_input"]) where attributes["tool_input"] != nil',
+    'delete_key(attributes, "tool_input")',
+    'set(cache["input"], ParseJSON(cache["raw"])) where cache["raw"] != nil',
+    'keep_keys(cache["input"], ["file_path", "command"]) where IsMap(cache["input"])',
+    'set(attributes["tool_input"], String(cache["input"])) where IsMap(cache["input"]) and Len(cache["input"]) > 0',
+]
+
+
+def test_collector_keeps_only_the_target_of_the_tool_input():
+    cfg = collector()
+    guard = cfg["processors"]["transform/tool_input"]
+    # a statement that fails on a broken value is skipped, and the record goes on without the attribute
+    assert guard["error_mode"] == "ignore"
+    (block,) = guard["log_statements"]
+    # nothing but the context and the statements: a condition could let some records through
+    assert sorted(block) == ["context", "statements"]
+    assert block["context"] == "log"
+    assert block["statements"] == TOOL_INPUT_STATEMENTS
+
+
+def test_collector_cuts_the_tool_input_before_the_logs_are_stored():
+    pipes = storage_pipelines(collector())
+    log_pipes = [pipe["processors"] for name, pipe in pipes.items() if name.split("/")[0] == "logs"]
+    assert log_pipes
+    for procs in log_pipes:
+        assert procs.count("transform/tool_input") == 1
+        assert procs.index("filter/agk_projects") < procs.index("transform/tool_input") < procs.index("batch")
+
+
 # Account data of the user that Claude Code and Codex add to their OTel data (issue #337).
 ACCOUNT_ATTRIBUTES = ["user.email", "user.id", "user.account_uuid", "user.account_id", "organization.id"]
 

@@ -47,6 +47,20 @@ processors:
           - delete_key(attributes, "output_text")
           - delete_key(attributes, "assistant_message")
           - delete_key(attributes, "last_assistant_message")
+  # Issue #352: tool_input holds the arguments of a Claude Code tool call as JSON text, also prompts, file contents
+  # and reports. Only the target (file_path, command) is stored, again as JSON text, because the boards parse it.
+  # The attribute is deleted before the value is parsed: when the value is not a JSON object, or has neither key,
+  # nothing of it is stored.
+  transform/tool_input:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(cache["raw"], attributes["tool_input"]) where attributes["tool_input"] != nil
+          - delete_key(attributes, "tool_input")
+          - set(cache["input"], ParseJSON(cache["raw"])) where cache["raw"] != nil
+          - keep_keys(cache["input"], ["file_path", "command"]) where IsMap(cache["input"])
+          - set(attributes["tool_input"], String(cache["input"])) where IsMap(cache["input"]) and Len(cache["input"]) > 0
   # Issue #337: no personal account data in the storage. Claude Code and Codex add it to their data, on the
   # resource or on the single record, so both levels are cleaned. session.id stays: it keeps the series of
   # two sessions apart.
@@ -116,6 +130,7 @@ service:
         - resource/agk_project_header
         - filter/agk_projects
         - transform/no_prompts
+        - transform/tool_input
         - transform/no_account_data
         - batch
       exporters:

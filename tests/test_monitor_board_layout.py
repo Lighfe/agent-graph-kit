@@ -959,7 +959,7 @@ def test_history_launch_window_margins_in_the_texts():
 NO_AGENT = 'label_replace(vector(0), "agent_id", "none", "", "")'
 FILE_PATH = 'line_format "{{.tool_input}}" | json file_path="file_path"'
 # The target of a tool call: the file path from tool_input, the command from tool_parameters. Both attributes are
-# dropped after that, as tool_input also holds prompts and file contents.
+# dropped after that, as tool_input also holds prompts and file contents in events stored before issue #352.
 TARGET = (FILE_PATH + ' | line_format "{{.tool_parameters}}" | json full_command="full_command"'
           ' | line_format "{{.event_name}}" | drop tool_input, tool_parameters, __error__, __error_details__')
 
@@ -1020,7 +1020,8 @@ def test_history_target_of_a_tool_call():
 
 @BOARDS
 def test_no_panel_shows_the_tool_input(load):
-    """tool_input also holds prompts, file contents and reports: a query takes only the file path out of it."""
+    """Events stored before issue #352 hold prompts, file contents and reports in tool_input: a query takes only the
+    file path out of it."""
     for title, t in queries(load()):
         if t["datasource"]["type"] != "loki" or "claude_code.tool_result" not in t["expr"]:
             continue
