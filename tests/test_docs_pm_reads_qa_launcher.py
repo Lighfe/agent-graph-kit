@@ -1,4 +1,4 @@
-"""Fact tests for the PM step that reads the QA launcher before NEEDS OWNER (issue #261). Read-only, no subprocess."""
+"""Fact tests for the PM step that reads the QA launcher before NEEDS OWNER (issues #261 and #292). Read-only, no subprocess."""
 
 import re
 from pathlib import Path
@@ -38,13 +38,29 @@ def test_setting_cause_takes_fix_issue_path():
         ) in s
 
 
+def option_c(path):
+    s = section(path, "After `## QA: UNVERIFIABLE`")
+    start = s.index(" - c) ")
+    return s[start:s.index(" Change only the criteria that QA marked", start)]
+
+
 def test_unverifiable_case_c_points_to_the_step():
     for p in COPIES:
-        s = section(p, "After `## QA: UNVERIFIABLE`")
-        assert (
-            "Before you post `## PM: NEEDS OWNER` here, read the QA launcher and its settings "
-            "as \"A tool problem that an issue can fix\" says"
-        ) in s
+        c = option_c(p)
+        step = "read the QA launcher and its settings as \"A tool problem that an issue can fix\" says"
+        assert step in c
+        # the PM reads the launcher before any result marker is named
+        assert c.index(step) < c.index("`## PM: ")
+
+
+def test_unverifiable_case_c_names_waiting_before_needs_owner():
+    """Issue #292: a PM who acts on the first path does not ask the owner without need."""
+    for p in COPIES:
+        c = option_c(p)
+        needs_owner = c.index("`## PM: NEEDS OWNER`")
+        # both waiting paths (a fix issue, other open issues) stand before it, and no later text takes it back
+        assert c.count("`## PM: WAITING`", 0, needs_owner) == 2
+        assert "`## PM: WAITING`" not in c[needs_owner:]
 
 
 def test_both_copies_are_equal():

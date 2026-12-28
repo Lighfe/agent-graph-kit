@@ -155,13 +155,10 @@ QA could not check some criteria because of a limit of its environment (a tool, 
 
 - a) Rewrite it so it can be checked from the repo checkout, from the comment text that `scripts/qa-codex` passes to Codex (the first line of every comment and the full newest `## Engineer: DONE`), and from the GitHub state files that `scripts/qa-codex` writes for Codex (`labels.json`, `timeline.json`, `blocked-by.json`, `sub-issues.json`, `created-issues.json`: the issue's labels, its timeline events, its blockers and sub-issues, and the issues created since the base of the commit range, with title and body only for issues by the owner). For example, write the expected values into the criterion. Keep the same intent and scope. Then post `## PM: GROOMED`
 - b) Leave it unchanged when the limit is already gone (a fix has landed). Name the commit or issue of that fix. Then post `## PM: GROOMED`
-- c) Post `## PM: NEEDS OWNER` when the only way to make it checkable changes the criterion's intent or scope (dropping it, weakening it, moving it out of scope).
-
-  Before you post `## PM: NEEDS OWNER` here, read the QA launcher and its settings as "A tool problem that an issue can fix" says. A cause in a project setting takes the fix-issue path there.
-
-  When the only way needs an edit of the project settings files (the committed and the local Claude Code settings JSON files in `.claude/`), of the hooks, or of the Codex sandbox arguments in `scripts/qa-codex`, follow "A tool problem that an issue can fix": link a fix issue as a blocker (a new fix issue gets the labels `later` and `needs-owner`) and post `## PM: WAITING`, not `## PM: NEEDS OWNER`. The same holds for any other limit that a change in this repo or an open issue can fix.
-
-  If the criterion only waits on other open issues (also in other repos), add them as blockers and post `## PM: WAITING` instead, not `## PM: NEEDS OWNER`
+- c) When neither a) nor b) works, read the QA launcher and its settings as "A tool problem that an issue can fix" says. Then take the first path that fits:
+  1. A change in this repo or an open issue can fix the limit (a cause in a project setting counts too), and that section does not lead to path 3: follow its steps, link the fix issue as a blocker and post `## PM: WAITING`. A new fix issue gets `later`, and `needs-owner` when it edits the project settings files (the committed and the local Claude Code settings JSON files in `.claude/`), the hooks, or the Codex sandbox arguments in `scripts/qa-codex`
+  2. The criterion only waits on other open issues (also in other repos): add them as blockers and post `## PM: WAITING`
+  3. Post `## PM: NEEDS OWNER` only when that section leads to it, or no change in this repo and no open issue can fix the limit and the only way left changes the criterion's intent or scope (dropping it, weakening it, moving it out of scope)
 
 Change only the criteria that QA marked `INVALID`. Do not change any other criterion.
 
