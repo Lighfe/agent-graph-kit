@@ -404,16 +404,37 @@ def test_an_edit_after_a_kill_is_kept(killed, head, git):
 
 
 @pytest.mark.parametrize("how", [["-m", "mine"], ["--amend", "--no-edit"]])
-def test_a_commit_of_the_owner_after_a_kill_is_kept(killed, head, git, how):
+def test_a_commit_of_the_owner_after_a_kill_is_kept(killed, head, git, how, monkeypatch):
     root, before, _ = killed
     (root / "calc.py").write_text("mine")
-    time.sleep(1.1)  # git counts the time of a commit in seconds
+    # In the same second as the merge: the time does not tell the two commits apart.
+    monkeypatch.setenv("GIT_COMMITTER_DATE", git(root, "log", "-1", "--format=%cI"))
     git(root, "commit", "-qa", *how)
     own = head(root)
     with pytest.raises(StateError, match=before):
         open_tasks(root)
     assert head(root) == own and (root / "calc.py").read_text() == "mine"
     assert load(root)["closing"] == {"task": "a", "before": before}
+
+
+def test_an_amended_merge_is_kept_when_the_tests_fail(stage, work, git, head, close_during_tests, monkeypatch):
+    process, go = close_during_tests(stage, "a", work(stage, "a", NEW), end="false")
+    (stage / "calc.py").write_text("mine")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", git(stage, "log", "-1", "--format=%cI"))
+    git(stage, "commit", "-qa", "--amend", "--no-edit")
+    own = head(stage)
+    out = finish(process, go)[1]
+    assert out["result"] == "error" and "cannot take back" in out["detail"]
+    assert head(stage) == own and (stage / "calc.py").read_text() == "mine"
+
+
+def test_the_undo_works_when_the_owner_has_turned_the_reflog_off(stage, work, git, head, unchanged):
+    before, sha = head(stage), work(stage, "a", NEW)
+    git(stage, "config", "core.logAllRefUpdates", "false")
+    (stage / ".git" / "logs" / "refs" / "heads" / "aok" / "demo").unlink()
+    set_tests(stage, "false")
+    assert close_checked(stage, "a", sha)["result"] == "tests_failed"
+    unchanged(stage, before)
 
 
 def test_an_undo_does_not_overwrite_a_file_that_git_ignores(stage, commit, git, head, tmp_path):

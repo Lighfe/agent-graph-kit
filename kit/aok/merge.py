@@ -136,8 +136,9 @@ def _close(root: Path, task_id: str, sha: str) -> dict:
 def _merge_and_test(root: Path, stage: dict, task_id: str, commit: str) -> dict:
     try:
         # The options win over settings of the owner such as `merge.ff` and `branch.<name>.mergeOptions`.
-        _change(root, "-c", "rerere.enabled=false", "merge", "--no-ff", "--commit", "--no-squash", "--no-edit",
-                "-m", message(task_id), commit)
+        # `_is_merge` needs the log of the branch.
+        _change(root, "-c", "rerere.enabled=false", "-c", "core.logAllRefUpdates=true", "merge", "--no-ff", "--commit",
+                "--no-squash", "--no-edit", "-m", message(task_id), commit)
     except StateError:
         if files := _paths(root, "diff", "--name-only", "--diff-filter=U"):
             return _answer("conflict", "conflicts in:\n" + "\n".join(files))
@@ -172,10 +173,10 @@ def recover(root: Path) -> None:
                              f"{root}. End it with `git merge --abort` first")
         _change(root, "merge", "--abort")
     elif _commit(root, "HEAD") != before:
-        if not _is_merge(root, before, subject):
+        if not _is_merge(root, stage, before, subject):
             raise StateError(
                 f"cannot take back the merge of task {closing['task']}: {stage['goal_branch']} has other commits on top "
-                f"of it. Keep them on another branch, then run `git reset --keep {before}` in {root}")
+                f"of it, or it was amended. Keep them on another branch, then run `git reset --keep {before}` in {root}")
         try:
             _check_nothing_in_the_way(root, f"HEAD..{before}")
             _change(root, "reset", "--quiet", "--keep", before)
@@ -191,12 +192,19 @@ def message(task_id: str) -> str:
     return f"aok: merge task {task_id}"
 
 
-def _is_merge(root: Path, before: str, subject: str) -> bool:
-    """Is `HEAD` the merge that `close` made on `before`? An amended commit has two different times."""
-    parents, written, committed, found = git(root, "show", "--no-patch", "--no-show-signature",
-                                             "--format=%P%n%at%n%ct%n%s", "HEAD").split("\n", 3)
+def _is_merge(root: Path, stage: dict, before: str, subject: str) -> bool:
+    """Is `HEAD` the merge that `close` made on `before`, and not an amended one?
+
+    An amended merge can have the same parents, subject and times. But then the goal branch has moved twice since
+    `before`, and the log of the branch shows that. Without the log the answer is no.
+    """
+    parents, found = git(root, "show", "--no-patch", "--no-show-signature", "--format=%P%n%s", "HEAD").split("\n", 1)
     first, *others = parents.split() or [""]
-    return first == before and len(others) == 1 and written == committed and found == subject
+    try:
+        previous = _commit(root, f"refs/heads/{stage['goal_branch']}@{{1}}")
+    except StateError:
+        return False
+    return first == previous == before and len(others) == 1 and found == subject
 
 
 def _check_nothing_in_the_way(root: Path, change: str) -> None:
