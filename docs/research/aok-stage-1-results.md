@@ -304,7 +304,7 @@ From 293 s on, every heavy command was known and they ran one after the other. C
 
 **What it cost:** the merge of `two` got `tests_failed`, only because memory was missing. The task went back to a builder, who had nothing to fix, and it used one of its three attempts.
 
-Not fixed here. A higher value for unknown commands makes small tests wait for each other, so this needs a decision about the rule and not only a new number.
+The overlap is not fixed here and is moved to #368. A higher value for unknown commands makes small tests wait for each other, so this needs a decision about the rule and not only a new number.
 
 ## Isolation
 
@@ -373,7 +373,7 @@ The cases of #365 made no fix in `kit/` necessary. New there are only the plans 
 
 Found and not fixed:
 
-1. **Heavy commands overlap until each command text is known** ("Full machine"). The most important one
+1. **Heavy commands overlap until each command text is known** ("Full machine"): #368. The most important one
 2. A merge that fails only because memory is missing counts as a failed attempt of the task ("Full machine")
 3. The reason of a task that was given up is cut to 300 characters ("Impossible task")
 4. A builder that sees that a task is impossible cannot say so. All three rounds run ("Impossible task")
@@ -385,4 +385,4 @@ Found and not fixed:
 
 **Go on with the next stage of the new kit.** Parallel merging was reliable: in all six complete runs with the standard tasks, the conflict and the failed tests were found, taken back and fixed. The tests pass on every goal branch, `main` never moved, and a killed session went on without lost work.
 
-Problem 1 should be fixed before the kit runs tasks with large tests on the owner's machine.
+Problem 1 (#368) should be fixed before the kit runs tasks with large tests on the owner's machine.
