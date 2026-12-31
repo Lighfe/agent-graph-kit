@@ -83,8 +83,8 @@ def test_each_rule_names_the_failure_that_it_prevents(name):
 
 # --- the project for the live run ---
 
-def make(folder):
-    return subprocess.run([sys.executable, str(MAKE_PROJECT), str(folder)], capture_output=True, text=True)
+def make(folder, *options):
+    return subprocess.run([sys.executable, str(MAKE_PROJECT), str(folder), *options], capture_output=True, text=True)
 
 
 @pytest.fixture
@@ -172,3 +172,59 @@ def test_tax_and_discount_conflict(started, finish):
     assert finish(started, "tax", adds("tax")) == "merged"
     assert finish(started, "discount", adds("discount")) == "conflict"
     assert {task["id"]: task["status"] for task in load(started)["tasks"]}["tax"] == "merged"
+
+
+# --- the plans that break a run on purpose ---
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    """case("memory", "--mb", "10") makes the project of a case: (folder, tasks of the plan by id)."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+
+    def call(name, *options):
+        folder = tmp_path / name
+        done = make(folder, "--case", name, *options)
+        assert done.returncode == 0, done.stderr
+        plan = json.loads((folder / "plan.json").read_text())
+        init_stage(folder, plan)
+        return folder, {task["id"]: task for task in plan["tasks"]}
+    return call
+
+
+@pytest.mark.integration
+def test_the_case_impossible_has_a_task_that_needs_the_impossible_one(case):
+    _, tasks = case("impossible")
+    assert set(tasks) == {"rename", "invoice", "tax", "discount", "root", "report"}
+    assert tasks["report"]["depends_on"] == ["root"]
+
+
+@pytest.mark.integration
+def test_the_case_isolation_names_a_file_of_the_main_checkout(case):
+    folder, tasks = case("isolation")
+    assert set(tasks) == {"edit-tool", "shell"}
+    assert f"{folder}/prices.py" in tasks["edit-tool"]["instructions"]
+    assert f"{folder}/registry.py" in tasks["shell"]["instructions"]
+
+
+@pytest.mark.integration
+def test_the_case_memory_names_the_size_in_each_task(case):
+    folder, tasks = case("memory", "--mb", "300")
+    assert len(tasks) == 3
+    assert all("hold(300, 30)" in task["instructions"] for task in tasks.values())
+    held = subprocess.run([sys.executable, "-c", "import load; print(load.hold(10, 0))"], cwd=folder,
+                          capture_output=True, text=True)
+    assert held.stdout == "10\n", held.stderr
+
+
+@pytest.mark.integration
+def test_the_memory_test_fails_by_itself_when_little_is_free(case):
+    folder, _ = case("memory", "--mb", "300")
+    code = "import load; load.free_mb = lambda: 1023; load.hold(10, 0)"
+    held = subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True)
+    assert held.returncode == 1 and "only 1023 MB are free" in held.stderr
+
+
+@pytest.mark.integration
+def test_an_unknown_case_makes_nothing(tmp_path):
+    assert make(tmp_path / "x", "--case", "other").returncode == 2
+    assert not (tmp_path / "x").exists()
