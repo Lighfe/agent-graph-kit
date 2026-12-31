@@ -8,6 +8,11 @@
   aok.py run -- <command>        runs a heavy command in the current folder when the machine has room
   aok.py init-stage <plan.json>  makes the goal branch and the state of a stage from a plan
   aok.py next                    names the open tasks of the stage
+  aok.py record-check <task> <sha> --verdict pass|fail --findings <text>
+                                 keeps the result of a check
+  aok.py close <task> <sha>      merges a checked commit when the tests of the project pass with it
+  aok.py give-up <task> --reason <text>
+                                 marks a task as not done
 
 Exit 0: there is an answer, also a negative one. Exit 2: `{"error": ...}`, wrong use or a broken state.
 """
@@ -22,7 +27,7 @@ from pathlib import Path
 # This file hides the package `aok` as long as its own folder comes first.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aok import compute, state  # noqa: E402
+from aok import compute, merge, state  # noqa: E402
 from aok.state import tail  # noqa: E402
 
 # Together below the 600 seconds of a Bash call.
@@ -65,10 +70,37 @@ def init_stage(args: list[str]) -> dict:
 def next_tasks(args: list[str]) -> dict:
     if args:
         raise UsageError("use: aok.py next")
-    return state.next_tasks(state.project_root(Path.cwd()))
+    return merge.open_tasks(state.project_root(Path.cwd()))
 
 
-COMMANDS = {"run": run, "init-stage": init_stage, "next": next_tasks}
+def record_check(args: list[str]) -> dict:
+    (task, sha), options = split(args, 2, ["--verdict", "--findings"],
+                                 "record-check <task> <sha> --verdict pass|fail --findings <text>")
+    merge.record_check(state.project_root(Path.cwd()), task, sha, options["--verdict"], options["--findings"], "claude")
+    return {"task": task, "sha": sha, "verdict": options["--verdict"]}
+
+
+def close(args: list[str]) -> dict:
+    (task, sha), _ = split(args, 2, [], "close <task> <sha>")
+    return merge.close(state.project_root(Path.cwd()), task, sha)
+
+
+def give_up(args: list[str]) -> dict:
+    (task,), options = split(args, 1, ["--reason"], "give-up <task> --reason <text>")
+    return merge.give_up(state.project_root(Path.cwd()), task, options["--reason"])
+
+
+def split(args: list[str], count: int, names: list[str], usage: str) -> tuple[list[str], dict[str, str]]:
+    """The first `count` arguments, and the options after them. The text of an option may begin with `--`."""
+    first, rest = args[:count], args[count:]
+    options = dict(zip(rest[::2], rest[1::2]))
+    if len(first) != count or len(rest) != 2 * len(names) or set(options) != set(names):
+        raise UsageError(f"use: aok.py {usage}")
+    return first, options
+
+
+COMMANDS = {"run": run, "init-stage": init_stage, "next": next_tasks,
+            "record-check": record_check, "close": close, "give-up": give_up}
 
 
 def main(args: list[str]) -> int:

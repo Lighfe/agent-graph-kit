@@ -65,3 +65,24 @@ def plan():
                     "depends_on": [], **given}
         return {"name": "demo", "test_command": "python3 -m unittest -q", "tasks": [full(t) for t in tasks], **fields}
     return call
+
+
+@pytest.fixture
+def stage(project, plan):
+    """The project with an open stage that has the tasks `a` and `b`."""
+    from aok.state import init_stage
+    init_stage(project, plan("a", "b"))
+    return project
+
+
+@pytest.fixture
+def work(tmp_path, git, commit):
+    """work(root, "x", {path: text}) commits the files on the new branch `x`, in a worktree, as a builder does."""
+    def call(root, branch, files, start="HEAD"):
+        tree = tmp_path / f"tree-{branch}"
+        git(root, "worktree", "add", "-q", "-b", branch, str(tree), start)
+        commit(tree, files)
+        sha = git(tree, "rev-parse", "HEAD")
+        git(root, "worktree", "remove", "--force", str(tree))
+        return sha
+    return call

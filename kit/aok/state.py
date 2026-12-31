@@ -1,11 +1,12 @@
 """The state of a stage: the plan, the goal branch and how far each task is.
 
-Only this module reads and writes the state. It is in the folder `.aok/` of the main checkout, which
+Only this module reads and writes `stage.json`. The state is in the folder `.aok/` of the main checkout, which
 git does not see:
 
   stage.json   the plan, plus `goal_branch`, `closing`, and `status` and `note` in each task
   lock         held by a command that changes the state or the goal branch
-  checkout/    a clean checkout for the first test run, only there while it runs
+  checks/      the newest check of each task, see `merge.py`
+  checkout/    a clean checkout for a test run, only there while it runs
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ class StateError(Exception):
 
 def project_root(cwd: Path) -> Path:
     """The main checkout, the same folder for all worktrees of a project."""
-    return Path(_git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    return Path(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
 
 
 # --- a stage ---
@@ -48,13 +49,13 @@ def init_stage(root: Path, plan: dict) -> dict:
             if _open(stage):
                 raise StateError(f"there is an open stage: {stage['goal_branch']}")
         branch = f"aok/{plan['name']}"
-        if _git(root, "for-each-ref", f"refs/heads/{branch}"):
+        if git(root, "for-each-ref", f"refs/heads/{branch}"):
             raise StateError(f"the branch {branch} exists already, the plan needs another name")
         _check_no_uncommitted_work(root)
         # Not in the project itself: the tests may write to files of the owner, also to ones that git ignores.
-        with _clean_checkout(root) as checkout:
+        with clean_checkout(root) as checkout:
             passed, output = run_tests(root, plan["test_command"], cwd=checkout)
-            left = _changed_files(checkout)
+            left = changed_files(checkout)
         if not passed:
             raise StateError(f"the tests of the project already fail in a clean checkout, which has no files that git "
                              f"ignores:\n{output}")
@@ -62,7 +63,7 @@ def init_stage(root: Path, plan: dict) -> dict:
             raise StateError(f"the test command leaves files that git shows (is a line in .gitignore missing?):\n{left}")
         _check_no_uncommitted_work(root)  # the owner may have worked during the tests
         # Without hooks: one that fails would leave the branch without a state.
-        _git(root, *NO_HOOKS, "switch", "--quiet", "--create", branch, "HEAD")
+        git(root, *NO_HOOKS, "switch", "--quiet", "--create", branch, "HEAD")
         tasks = [{**task, "status": "todo", "note": None} for task in plan["tasks"]]
         save(root, {**plan, "goal_branch": branch, "closing": None, "tasks": tasks})
     return {"goal_branch": branch, "tasks": len(tasks)}
@@ -147,12 +148,12 @@ def tail(stdout: str, stderr: str) -> str:
 
 
 @contextmanager
-def _clean_checkout(root: Path):
-    """A worktree of `HEAD` for the time of the block."""
+def clean_checkout(root: Path, commit: str = "HEAD"):
+    """A worktree of this commit for the time of the block."""
     folder = root / ".aok" / "checkout"
     _remove_checkout(root, folder)  # a killed command leaves one
     try:
-        _git(root, *NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(folder), "HEAD")
+        git(root, *NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(folder), commit)
         yield folder
     finally:
         _remove_checkout(root, folder)
@@ -163,27 +164,29 @@ def _remove_checkout(root: Path, folder: Path) -> None:
     # The folder first: git does not remove a worktree that is only half there, but it forgets one that is gone.
     shutil.rmtree(folder, ignore_errors=True)
     try:
-        _git(root, "worktree", "remove", "--force", "--force", str(folder))
+        git(root, "worktree", "remove", "--force", "--force", str(folder))
     except StateError:
         pass
 
 
 def _check_no_uncommitted_work(root: Path) -> None:
-    if files := _changed_files(root):
+    if files := changed_files(root):
         raise StateError(f"the project has uncommitted work:\n{files}")
 
 
-def _changed_files(root: Path) -> str:
+def changed_files(root: Path) -> str:
     """What `git status` shows, also when the owner has set it to hide untracked files."""
-    lines = _git(root, "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=normal").splitlines()
+    lines = git(root, "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=normal").splitlines()
     more = [f"and {len(lines) - NAMED_FILES} more"] if len(lines) > NAMED_FILES else []
     return "\n".join(lines[:NAMED_FILES] + more)
 
 
-def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace")
+def git(cwd: Path, *args: str, close_fds: bool = True) -> str:
+    """`close_fds=False`: git keeps the lock of `locked` until its end, also when this process is killed."""
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                          close_fds=close_fds)
     if done.returncode != 0:
-        raise StateError(f"git {' '.join(args)}: {done.stderr.strip()}")
+        raise StateError(f"git {' '.join(args)}: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout.rstrip("\n")
 
 
@@ -204,12 +207,16 @@ def load(root: Path) -> dict:
 
 
 def save(root: Path, stage: dict) -> None:
-    """A process that is killed here leaves the old or the new state, never a part."""
     _make_folder(root)
-    path = _file(root)
+    write_json(_file(root), stage)
+
+
+def write_json(path: Path, data: dict) -> None:
+    """A process that is killed here leaves the old or the new file, never a part."""
+    path.parent.mkdir(exist_ok=True)
     new = path.with_suffix(".tmp")
     with open(new, "w", encoding="utf-8") as file:
-        json.dump(stage, file, indent=2)
+        json.dump(data, file, indent=2)
         file.flush()
         os.fsync(file.fileno())
     new.replace(path)
@@ -221,6 +228,7 @@ def locked(root: Path):
     _make_folder(root)
     with open(root / ".aok" / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        os.set_inheritable(lock.fileno(), True)  # only for `git(..., close_fds=False)`
         yield
 
 
