@@ -359,7 +359,7 @@ All four tasks were merged after 184 s, with one `tests_failed` (invoice) and on
 
 ## Usage limit of Claude
 
-One happened in this stage, in run 2. The session did not wait: `claude -p` ended with the message quoted there, and nobody continued this run. In the runs of #365, no limit was reached. That a session waits for the reset and goes on was not observed.
+One happened in this stage, in run 2. The session did not wait: `claude -p` ended with the message quoted there, and nobody continued this run. In the runs of #365, no limit was reached. After them, the limit stopped the session that wrote this note. That was no run of the kit, and it went on only when it was started again after the reset. That a session waits for the reset and goes on was not observed.
 
 ## Fixes and open problems
 
