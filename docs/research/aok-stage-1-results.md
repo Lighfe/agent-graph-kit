@@ -121,7 +121,7 @@ Claude Code puts the worktrees of the agents into `.claude/worktrees/` of the pr
 > the project has uncommitted work:
 > ?? .claude/
 
-The builders got this as a finding, which they could not fix. Two of them added `.claude/` to the `.gitignore` of the project.
+The builders got this as a finding, which they could not fix. Three of them added `.claude/` to the `.gitignore` of the project.
 
 The fix is in `kit/aok/state.py`: the helper hides `.claude/worktrees/` in `.git/info/exclude`, as it does for `.aok/`. Other files in `.claude/` still count as uncommitted work. The tests are in `test_aok_state.py` and `test_aok_merge.py`.
 
