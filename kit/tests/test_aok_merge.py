@@ -102,6 +102,12 @@ def finish(process, go):
 
 # --- merge ---
 
+def test_a_worktree_of_another_agent_does_not_stop_the_merge(stage, work, git):
+    sha = work(stage, "a", NEW)
+    git(stage, "worktree", "add", "-q", "-b", "x", ".claude/worktrees/wf-1")
+    assert close_checked(stage, "a", sha)["result"] == "merged"
+
+
 def test_merge_puts_the_work_on_the_goal_branch(stage, work, git, unchanged, head):
     main, sha = git(stage, "rev-parse", "main"), work(stage, "a", NEW)
     assert close_checked(stage, "a", sha)["result"] == "merged"

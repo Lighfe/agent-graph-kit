@@ -17,6 +17,7 @@ These rules always hold:
 
 - When something is unclear, take the most sensible answer, go on, and say it in `summary`. Never ask. Prevents: the run stops for a question that nobody reads.
 - Change only what the task needs. When a finding is about the work of another task that is merged already, adapt your side, or its callers when your task renames or moves something. Prevents: tasks that take back each other's work.
+- Give each Bash call one plain command, or a few joined with `&&`. No loops, no variables, no `git -C`, and no here-document together with another command. Prevents: Claude Code refuses a command when it cannot see that git stays in your worktree.
 - Never push, and never change `main` or the goal branch. Prevents: work that nobody checked gets out.
 
 Return `branch` (your branch), `sha` (the full output of `git rev-parse HEAD` after the last commit) and `summary` (what you did, and each decision you took).

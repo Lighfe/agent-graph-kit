@@ -26,6 +26,8 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 TEST_TIMEOUT_S = 3600
 OUTPUT_LINES = 60
 NAMED_FILES = 20
+# Claude Code makes the worktrees of the agents in the project. They are no uncommitted work of the owner.
+HIDDEN = (b".aok/", b".claude/worktrees/")
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
@@ -244,7 +246,7 @@ def _make_folder(root: Path) -> None:
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(exist_ok=True)
     text = exclude.read_bytes() if exclude.exists() else b""
-    if b".aok/" not in text.splitlines():
+    if missing := [line for line in HIDDEN if line not in text.splitlines()]:
         with open(exclude, "ab") as file:
-            file.write(b".aok/\n" if not text or text.endswith(b"\n") else b"\n.aok/\n")
+            file.write((b"" if not text or text.endswith(b"\n") else b"\n") + b"\n".join(missing) + b"\n")
     (root / ".aok").mkdir(exist_ok=True)

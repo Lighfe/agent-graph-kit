@@ -72,7 +72,25 @@ def test_the_exclude_file_of_the_owner_keeps_its_lines(project, plan):
     exclude.write_bytes(b"m\xefne")  # not UTF-8
     init_stage(project, plan("a"))
     set_status(project, a="merged")
-    assert exclude.read_bytes() == b"m\xefne\n.aok/\n"
+    assert exclude.read_bytes() == b"m\xefne\n.aok/\n.claude/worktrees/\n"
+
+
+@pytest.mark.integration
+def test_the_exclude_file_of_an_older_stage_gets_only_what_is_missing(project, plan):
+    exclude = project / ".git" / "info" / "exclude"
+    exclude.write_text(".aok/\nmine\n")
+    init_stage(project, plan("a"))
+    assert exclude.read_text() == ".aok/\nmine\n.claude/worktrees/\n"
+
+
+@pytest.mark.integration
+def test_the_worktrees_of_the_agents_are_no_uncommitted_work(project, plan, git, refused):
+    git(project, "worktree", "add", "-q", "-b", "x", ".claude/worktrees/wf-1")
+    (project / ".claude" / "mine.txt").write_text("mine")
+    with refused("uncommitted", ".claude/"):
+        init_stage(project, plan("a"))
+    (project / ".claude" / "mine.txt").unlink()
+    init_stage(project, plan("a"))
 
 
 @pytest.mark.integration
