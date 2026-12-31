@@ -5,6 +5,7 @@ git does not see:
 
   stage.json   the plan, plus `goal_branch`, `closing`, and `status` and `note` in each task
   lock         held by a command that changes the state or the goal branch
+  checkout/    a clean checkout for the first test run, only there while it runs
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import graphlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +25,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 TEST_TIMEOUT_S = 3600
 OUTPUT_LINES = 60
 NAMED_FILES = 20
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
 class StateError(Exception):
@@ -47,15 +50,19 @@ def init_stage(root: Path, plan: dict) -> dict:
         branch = f"aok/{plan['name']}"
         if _git(root, "for-each-ref", f"refs/heads/{branch}"):
             raise StateError(f"the branch {branch} exists already, the plan needs another name")
-        if files := _changed_files(root):
-            raise StateError(f"the project has uncommitted work:\n{files}")
-        passed, output = run_tests(root, plan["test_command"])
+        _check_no_uncommitted_work(root)
+        # Not in the project itself: the tests may write to files of the owner, also to ones that git ignores.
+        with _clean_checkout(root) as checkout:
+            passed, output = run_tests(root, plan["test_command"], cwd=checkout)
+            left = _changed_files(checkout)
         if not passed:
-            raise StateError(f"the tests of the project already fail:\n{output}")
-        if files := _changed_files(root):
-            raise StateError(f"the test command leaves files that git shows (is a line in .gitignore missing?):\n{files}")
+            raise StateError(f"the tests of the project already fail in a clean checkout, which has no files that git "
+                             f"ignores:\n{output}")
+        if left:
+            raise StateError(f"the test command leaves files that git shows (is a line in .gitignore missing?):\n{left}")
+        _check_no_uncommitted_work(root)  # the owner may have worked during the tests
         # Without hooks: one that fails would leave the branch without a state.
-        _git(root, "-c", "core.hooksPath=/dev/null", "switch", "--quiet", "--create", branch, "HEAD")
+        _git(root, *NO_HOOKS, "switch", "--quiet", "--create", branch, "HEAD")
         tasks = [{**task, "status": "todo", "note": None} for task in plan["tasks"]]
         save(root, {**plan, "goal_branch": branch, "closing": None, "tasks": tasks})
     return {"goal_branch": branch, "tasks": len(tasks)}
@@ -119,9 +126,12 @@ def _check_name(what: str, name: str) -> None:
 
 # --- the project ---
 
-def run_tests(root: Path, command: str) -> tuple[bool, str]:
-    """Runs the tests of the project as soon as the machine has room: (passed, end of the output)."""
-    result = compute.run(command, cwd=root, key=f"{root}: {command}", timeout_s=TEST_TIMEOUT_S)
+def run_tests(root: Path, command: str, cwd: Path | None = None) -> tuple[bool, str]:
+    """Runs the tests of the project as soon as the machine has room: (passed, end of the output).
+
+    `cwd` is another checkout of the project to run them in.
+    """
+    result = compute.run(command, cwd=cwd or root, key=f"{root}: {command}", timeout_s=TEST_TIMEOUT_S)
     output = tail(result.stdout, result.stderr)
     if result.exit is None:
         output = f"the test run was ended: {result.reason}\n{output}"
@@ -134,6 +144,33 @@ def tail(stdout: str, stderr: str) -> str:
     keep_err = min(len(err), max(OUTPUT_LINES // 2, OUTPUT_LINES - len(out)))
     keep_out = OUTPUT_LINES - keep_err
     return "\n".join(out[-keep_out:] + err[len(err) - keep_err:])
+
+
+@contextmanager
+def _clean_checkout(root: Path):
+    """A worktree of `HEAD` for the time of the block."""
+    folder = root / ".aok" / "checkout"
+    _remove_checkout(root, folder)  # a killed command leaves one
+    try:
+        _git(root, *NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(folder), "HEAD")
+        yield folder
+    finally:
+        _remove_checkout(root, folder)
+
+
+def _remove_checkout(root: Path, folder: Path) -> None:
+    """Never fails. When something stays, the next `git worktree add` names it."""
+    # The folder first: git does not remove a worktree that is only half there, but it forgets one that is gone.
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        _git(root, "worktree", "remove", "--force", "--force", str(folder))
+    except StateError:
+        pass
+
+
+def _check_no_uncommitted_work(root: Path) -> None:
+    if files := _changed_files(root):
+        raise StateError(f"the project has uncommitted work:\n{files}")
 
 
 def _changed_files(root: Path) -> str:

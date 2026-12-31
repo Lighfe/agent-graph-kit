@@ -23,7 +23,7 @@ def refused(project, git):
         files = {path.relative_to(project): path.read_bytes() for path in project.rglob("*")
                  if path.is_file() and not {".git", ".aok", "__pycache__"} & set(path.parts)}
         saved = project / ".aok" / "stage.json"
-        return (git(project, "for-each-ref"), git(project, "symbolic-ref", "HEAD"),
+        return (git(project, "for-each-ref"), git(project, "symbolic-ref", "HEAD"), git(project, "worktree", "list"),
                 saved.read_bytes() if saved.exists() else None), files
 
     @contextmanager
@@ -35,7 +35,7 @@ def refused(project, git):
             assert word in str(error.value)
         after, files_after = look()
         assert after == before
-        assert {name: files_after.get(name) for name in files} == files
+        assert files_after == files
     return check
 
 
@@ -154,6 +154,47 @@ def test_init_refuses_tests_that_leave_files(project, plan, refused, commit, mon
     commit(project, {".gitignore": ""})
     with refused("leave", "__pycache__/"):
         init_stage(project, plan("a"))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("end, word", [("true", "leave"), ("false", "already fail")])
+def test_a_test_command_that_writes_does_not_touch_the_files_of_the_owner(project, plan, refused, commit, end, word):
+    commit(project, {".gitignore": "__pycache__/\n.env\n", "owner.txt": "original\n"})
+    (project / ".env").write_text("mine")  # git could not bring this one back
+    command = f"echo x > owner.txt; echo x > .env; echo x > new.txt; rm calc.py; git add --all; {end}"
+    with refused(word):
+        init_stage(project, plan("a", test_command=command))
+
+
+@pytest.mark.integration
+def test_init_refuses_work_that_came_during_the_tests(project, plan, git):
+    with pytest.raises(StateError, match="(?s)uncommitted.*calc.py"):
+        init_stage(project, plan("a", test_command=f"echo mine > '{project}/calc.py'"))
+    assert (project / "calc.py").read_text() == "mine\n"
+    assert git(project, "branch", "--list", "aok/*") == ""
+
+
+@pytest.mark.integration
+def test_init_works_after_a_kill_during_the_tests(project, plan, plan_file, tmp_path, git):
+    started = tmp_path / "started"
+    process = start_cli(project, "init-stage", plan_file("a", test_command=f"touch '{started}'; sleep 5"))
+    while not started.exists():
+        assert process.poll() is None
+        time.sleep(0.02)
+    process.kill()
+    process.communicate()
+    assert git(project, "status", "--porcelain") == ""
+    assert init_stage(project, plan("a")) == {"goal_branch": "aok/demo", "tasks": 1}
+    assert len(git(project, "worktree", "list").splitlines()) == 1
+
+
+@pytest.mark.integration
+def test_the_first_test_run_counts_for_the_memory_need_of_the_project(project, plan, monkeypatch):
+    keys, real = [], compute.run
+    monkeypatch.setattr(compute, "run", lambda *args, **options: keys.append(options["key"]) or real(*args, **options))
+    init_stage(project, plan("a", test_command="true"))
+    run_tests(project, "true")
+    assert keys[0] == keys[1]
 
 
 @pytest.mark.integration
