@@ -1,0 +1,202 @@
+"""The state of a stage: the plan, the goal branch and how far each task is.
+
+Only this module reads and writes the state. It is in the folder `.aok/` of the main checkout, which
+git does not see:
+
+  stage.json   the plan, plus `goal_branch`, `closing`, and `status` and `note` in each task
+  lock         held by a command that changes the state or the goal branch
+"""
+from __future__ import annotations
+
+import fcntl
+import graphlib
+import json
+import os
+import re
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+from aok import compute
+
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+TEST_TIMEOUT_S = 3600
+OUTPUT_LINES = 60
+NAMED_FILES = 20
+
+
+class StateError(Exception):
+    """The plan, the project or the saved state cannot be used."""
+
+
+def project_root(cwd: Path) -> Path:
+    """The main checkout, the same folder for all worktrees of a project."""
+    return Path(_git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+
+
+# --- a stage ---
+
+def init_stage(root: Path, plan: dict) -> dict:
+    """Makes the goal branch and the state. A refusal changes neither the project nor a saved stage."""
+    with locked(root):
+        _check_plan(plan)
+        if _file(root).exists():
+            stage = load(root)
+            if _open(stage):
+                raise StateError(f"there is an open stage: {stage['goal_branch']}")
+        branch = f"aok/{plan['name']}"
+        if _git(root, "for-each-ref", f"refs/heads/{branch}"):
+            raise StateError(f"the branch {branch} exists already, the plan needs another name")
+        if files := _changed_files(root):
+            raise StateError(f"the project has uncommitted work:\n{files}")
+        passed, output = run_tests(root, plan["test_command"])
+        if not passed:
+            raise StateError(f"the tests of the project already fail:\n{output}")
+        if files := _changed_files(root):
+            raise StateError(f"the test command leaves files that git shows (is a line in .gitignore missing?):\n{files}")
+        # Without hooks: one that fails would leave the branch without a state.
+        _git(root, "-c", "core.hooksPath=/dev/null", "switch", "--quiet", "--create", branch, "HEAD")
+        tasks = [{**task, "status": "todo", "note": None} for task in plan["tasks"]]
+        save(root, {**plan, "goal_branch": branch, "closing": None, "tasks": tasks})
+    return {"goal_branch": branch, "tasks": len(tasks)}
+
+
+def next_tasks(root: Path) -> dict:
+    stage = load(root)
+    tasks = _open(stage)
+    return {"goal_branch": stage["goal_branch"], "done": not tasks, "slots": compute.agent_slots(), "tasks": tasks}
+
+
+def _open(stage: dict) -> list[dict]:
+    return [task for task in stage["tasks"] if task["status"] == "todo"]
+
+
+def _check_plan(plan: dict) -> None:
+    _check_fields("the plan", plan, texts=["name", "test_command"], lists=["tasks"])
+    _check_name("the plan name", plan["name"])
+    if not plan["tasks"]:
+        raise StateError("the plan has no tasks")
+    needs = {}
+    for number, task in enumerate(plan["tasks"], start=1):
+        _check_fields(f"task {number}", task, texts=["id"], lists=[])
+        name = task["id"]
+        _check_name("the task id", name)
+        if name in needs:
+            raise StateError(f"the task id {name} is there twice")
+        lists = ["criteria", "files", "depends_on"]
+        _check_fields(f"task {name}", task, texts=["title", "instructions"], lists=lists)
+        for field in lists:
+            if not all(isinstance(item, str) for item in task[field]):
+                raise StateError(f"task {name}: {field} must be a list of texts")
+        if not task["criteria"]:
+            raise StateError(f"task {name} has no criteria")
+        needs[name] = task["depends_on"]
+    for name, others in needs.items():
+        for other in others:
+            if other not in needs:
+                raise StateError(f"task {name} depends on {other}, which is not in the plan")
+    try:
+        graphlib.TopologicalSorter(needs).prepare()
+    except graphlib.CycleError as error:
+        raise StateError(f"the tasks depend on each other in a circle: {', '.join(error.args[1])}") from error
+
+
+def _check_fields(what: str, data: dict, texts: list[str], lists: list[str]) -> None:
+    if not isinstance(data, dict):
+        raise StateError(f"{what} is not a JSON object")
+    for field in texts:
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            raise StateError(f"{what}: {field} is missing or not a text")
+    for field in lists:
+        if not isinstance(data.get(field), list):
+            raise StateError(f"{what}: {field} is missing or not a list")
+
+
+def _check_name(what: str, name: str) -> None:
+    if not NAME.fullmatch(name):
+        raise StateError(f"{what} {name!r} must match ^{NAME.pattern}$")
+
+
+# --- the project ---
+
+def run_tests(root: Path, command: str) -> tuple[bool, str]:
+    """Runs the tests of the project as soon as the machine has room: (passed, end of the output)."""
+    result = compute.run(command, cwd=root, key=f"{root}: {command}", timeout_s=TEST_TIMEOUT_S)
+    output = tail(result.stdout, result.stderr)
+    if result.exit is None:
+        output = f"the test run was ended: {result.reason}\n{output}"
+    return result.exit == 0, output
+
+
+def tail(stdout: str, stderr: str) -> str:
+    """The last lines of both streams. A long stream does not push out the end of the other one."""
+    out, err = stdout.splitlines(), stderr.splitlines()
+    keep_err = min(len(err), max(OUTPUT_LINES // 2, OUTPUT_LINES - len(out)))
+    keep_out = OUTPUT_LINES - keep_err
+    return "\n".join(out[-keep_out:] + err[len(err) - keep_err:])
+
+
+def _changed_files(root: Path) -> str:
+    """What `git status` shows, also when the owner has set it to hide untracked files."""
+    lines = _git(root, "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=normal").splitlines()
+    more = [f"and {len(lines) - NAMED_FILES} more"] if len(lines) > NAMED_FILES else []
+    return "\n".join(lines[:NAMED_FILES] + more)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace")
+    if done.returncode != 0:
+        raise StateError(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout.rstrip("\n")
+
+
+# --- files ---
+
+def load(root: Path) -> dict:
+    path = _file(root)
+    try:
+        stage = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise StateError(f"{root} has no stage") from error
+    except ValueError as error:
+        raise StateError(f"{path} is not valid JSON: {error}") from error
+    _check_fields(str(path), stage, texts=["goal_branch"], lists=["tasks"])
+    for task in stage["tasks"]:
+        _check_fields(f"{path}: a task", task, texts=["id", "status"], lists=[])
+    return stage
+
+
+def save(root: Path, stage: dict) -> None:
+    """A process that is killed here leaves the old or the new state, never a part."""
+    _make_folder(root)
+    path = _file(root)
+    new = path.with_suffix(".tmp")
+    with open(new, "w", encoding="utf-8") as file:
+        json.dump(stage, file, indent=2)
+        file.flush()
+        os.fsync(file.fileno())
+    new.replace(path)
+
+
+@contextmanager
+def locked(root: Path):
+    """One command at a time. The system frees the lock when the process ends."""
+    _make_folder(root)
+    with open(root / ".aok" / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _file(root: Path) -> Path:
+    return root / ".aok" / "stage.json"
+
+
+def _make_folder(root: Path) -> None:
+    """The folder `.aok/`, hidden from git before it exists."""
+    exclude = root / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    text = exclude.read_bytes() if exclude.exists() else b""
+    if b".aok/" not in text.splitlines():
+        with open(exclude, "ab") as file:
+            file.write(b".aok/\n" if not text or text.endswith(b"\n") else b"\n.aok/\n")
+    (root / ".aok").mkdir(exist_ok=True)

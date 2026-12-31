@@ -5,7 +5,9 @@
 # ///
 """Helper program of the agent-orchestration-kit. Prints one JSON object.
 
-  aok.py run -- <command>   runs a heavy command in the current folder when the machine has room
+  aok.py run -- <command>        runs a heavy command in the current folder when the machine has room
+  aok.py init-stage <plan.json>  makes the goal branch and the state of a stage from a plan
+  aok.py next                    names the open tasks of the stage
 
 Exit 0: there is an answer, also a negative one. Exit 2: `{"error": ...}`, wrong use or a broken state.
 """
@@ -14,19 +16,18 @@ from __future__ import annotations
 import json
 import shlex
 import signal
-import subprocess
 import sys
 from pathlib import Path
 
 # This file hides the package `aok` as long as its own folder comes first.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aok import compute  # noqa: E402
+from aok import compute, state  # noqa: E402
+from aok.state import tail  # noqa: E402
 
 # Together below the 600 seconds of a Bash call.
 MAX_WAIT_S = 60
 TIMEOUT_S = 480
-OUTPUT_LINES = 60
 
 
 class UsageError(Exception):
@@ -36,19 +37,9 @@ class UsageError(Exception):
 def main_checkout(cwd: Path) -> Path:
     """The same folder for all worktrees of a project. Outside a git repo: the folder itself."""
     try:
-        git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                             cwd=cwd, capture_output=True, text=True)
-    except FileNotFoundError:
+        return state.project_root(cwd)
+    except (state.StateError, FileNotFoundError):
         return cwd
-    return Path(git.stdout.strip()).parent if git.returncode == 0 else cwd
-
-
-def tail(stdout: str, stderr: str) -> str:
-    """The last lines of both streams. A long stream does not push out the end of the other one."""
-    out, err = stdout.splitlines(), stderr.splitlines()
-    keep_err = min(len(err), max(OUTPUT_LINES // 2, OUTPUT_LINES - len(out)))
-    keep_out = OUTPUT_LINES - keep_err
-    return "\n".join(out[-keep_out:] + err[len(err) - keep_err:])
 
 
 def run(args: list[str]) -> dict:
@@ -61,7 +52,23 @@ def run(args: list[str]) -> dict:
             "waited_s": result.waited_s, "reason": result.reason}
 
 
-COMMANDS = {"run": run}
+def init_stage(args: list[str]) -> dict:
+    if len(args) != 1:
+        raise UsageError("use: aok.py init-stage <plan.json>")
+    try:
+        plan = json.loads(Path(args[0]).read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise UsageError(f"{args[0]} is not valid JSON: {error}") from error
+    return state.init_stage(state.project_root(Path.cwd()), plan)
+
+
+def next_tasks(args: list[str]) -> dict:
+    if args:
+        raise UsageError("use: aok.py next")
+    return state.next_tasks(state.project_root(Path.cwd()))
+
+
+COMMANDS = {"run": run, "init-stage": init_stage, "next": next_tasks}
 
 
 def main(args: list[str]) -> int:
@@ -69,7 +76,7 @@ def main(args: list[str]) -> int:
         if not args or args[0] not in COMMANDS:
             raise UsageError(f"use: aok.py {'|'.join(COMMANDS)} ...")
         answer, code = COMMANDS[args[0]](args[1:]), 0
-    except (UsageError, compute.ComputeError, OSError) as error:
+    except (UsageError, state.StateError, compute.ComputeError, OSError) as error:
         answer, code = {"error": str(error)}, 2
     print(json.dumps(answer))
     return code
