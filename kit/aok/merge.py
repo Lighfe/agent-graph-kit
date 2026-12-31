@@ -26,16 +26,16 @@ FAILURES = (StateError, ComputeError, OSError)
 def record_check(root: Path, task_id: str, sha: str, verdict: str, findings: str, checker: str) -> None:
     """Each task has its own file, so checks may run at the same time. It takes no lock."""
     stage = load(root)
-    task = _task(stage, task_id)
+    task = find_task(stage, task_id)
     if verdict not in ("pass", "fail"):
         raise StateError(f"the verdict {verdict!r} is not pass or fail")
-    write_json(_check_file(root, task_id), {"sha": _commit(root, sha), "verdict": verdict, "findings": findings,
+    write_json(_check_file(root, task_id), {"sha": commit_id(root, sha), "verdict": verdict, "findings": findings,
                                             "checker": checker, "of": _checked_text(stage, task)})
 
 
 def passed_check(root: Path, task_id: str) -> str | None:
     stage = load(root)
-    task, path = _task(stage, task_id), _check_file(root, task_id)
+    task, path = find_task(stage, task_id), _check_file(root, task_id)
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
         passed = record["verdict"] == "pass" and record["of"] == _checked_text(stage, task)
@@ -59,7 +59,7 @@ def _checked_text(stage: dict, task: dict) -> dict:
 
 def close(root: Path, task_id: str, sha: str) -> dict:
     """Merges the checked commit of a task when the tests pass with it. Otherwise the goal branch stays as it was."""
-    _task(load(root), task_id)
+    find_task(load(root), task_id)
     with locked(root):
         try:
             return _close(root, task_id, sha)
@@ -68,14 +68,14 @@ def close(root: Path, task_id: str, sha: str) -> dict:
 
 
 def give_up(root: Path, task_id: str, reason: str) -> dict:
-    _task(load(root), task_id)
+    find_task(load(root), task_id)
     with locked(root):
         try:
             recover(root)
         except StateError as error:
             return _answer("error", str(error))
         stage = load(root)
-        task = _task(stage, task_id)
+        task = find_task(stage, task_id)
         if task["status"] == "merged":
             return _answer("error", f"task {task_id} is already merged")
         task.update(status="not_done", note=reason)
@@ -98,7 +98,7 @@ def open_tasks(root: Path) -> dict:
 def _close(root: Path, task_id: str, sha: str) -> dict:
     recover(root)
     stage = load(root)
-    task = _task(stage, task_id)
+    task = find_task(stage, task_id)
     if task["status"] == "merged":
         return _answer("merged", f"task {task_id} was already merged")
     if task["status"] != "todo":
@@ -107,11 +107,11 @@ def _close(root: Path, task_id: str, sha: str) -> dict:
         raise StateError(f"the goal branch {stage['goal_branch']} is not checked out in {root}")
     if files := changed_files(root):
         raise StateError(f"the project has uncommitted work:\n{files}")
-    commit, passed = _commit(root, sha), passed_check(root, task_id)
+    commit, passed = commit_id(root, sha), passed_check(root, task_id)
     if commit != passed:
         raise StateError(f"there is no passed check for {commit}" + (f". The check passed for {passed}" if passed else ""))
 
-    before = _commit(root, "HEAD")
+    before = commit_id(root, "HEAD")
     _check_nothing_in_the_way(root, f"{before}...{commit}")
     stage["closing"] = {"task": task_id, "before": before}
     save(root, stage)
@@ -143,7 +143,7 @@ def _merge_and_test(root: Path, stage: dict, task_id: str, commit: str) -> dict:
         if files := _paths(root, "diff", "--name-only", "--diff-filter=U"):
             return _answer("conflict", "conflicts in:\n" + "\n".join(files))
         raise
-    merged = _commit(root, "HEAD")
+    merged = commit_id(root, "HEAD")
     with clean_checkout(root, merged) as checkout:
         passed, output = run_tests(root, stage["test_command"], cwd=checkout)
     if not passed:
@@ -168,11 +168,11 @@ def recover(root: Path) -> None:
     if _says_yes(root, "rev-parse", "--quiet", "--verify", "MERGE_HEAD"):
         text = root / git(root, "rev-parse", "--git-path", "MERGE_MSG")
         lines = text.read_text(encoding="utf-8", errors="replace").splitlines() if text.exists() else []
-        if _commit(root, "HEAD") != before or subject not in lines:
+        if commit_id(root, "HEAD") != before or subject not in lines:
             raise StateError(f"cannot take back the merge of task {closing['task']}: there is another open merge in "
                              f"{root}. End it with `git merge --abort` first")
         _change(root, "merge", "--abort")
-    elif _commit(root, "HEAD") != before:
+    elif commit_id(root, "HEAD") != before:
         if not _is_merge(root, stage, before, subject):
             raise StateError(
                 f"cannot take back the merge of task {closing['task']}: {stage['goal_branch']} has other commits on top "
@@ -201,7 +201,7 @@ def _is_merge(root: Path, stage: dict, before: str, subject: str) -> bool:
     parents, found = git(root, "show", "--no-patch", "--no-show-signature", "--format=%P%n%s", "HEAD").split("\n", 1)
     first, *others = parents.split() or [""]
     try:
-        previous = _commit(root, f"refs/heads/{stage['goal_branch']}@{{1}}")
+        previous = commit_id(root, f"refs/heads/{stage['goal_branch']}@{{1}}")
     except StateError:
         return False
     return first == previous == before and len(others) == 1 and found == subject
@@ -221,7 +221,7 @@ def _check_nothing_in_the_way(root: Path, change: str) -> None:
 
 # --- small parts ---
 
-def _task(stage: dict, task_id: str) -> dict:
+def find_task(stage: dict, task_id: str) -> dict:
     for task in stage["tasks"]:
         if task["id"] == task_id:
             return task
@@ -232,7 +232,7 @@ def _answer(result: str, detail: str) -> dict:
     return {"result": result, "detail": detail}
 
 
-def _commit(root: Path, name: str) -> str:
+def commit_id(root: Path, name: str) -> str:
     """The full id of a commit: a branch may move later."""
     try:
         return git(root, "rev-parse", "--quiet", "--verify", "--end-of-options", f"{name}^{{commit}}")

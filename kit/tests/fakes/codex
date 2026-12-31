@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Fake `codex` for the tests of `aok.check`. No network.
+
+FAKE_LOG     each call appends {"tool", "argv", "cwd", "head", "files", "prompt"} as one JSON line
+FAKE_CODEX   a JSON file with a list. Call number n does what entry n says, later calls repeat the last entry:
+  write   {name: text}   files to write into the current folder
+  until   path           wait until this file exists
+  sleep   seconds
+  kill    number         end with this signal
+  error   text           a failed turn with this message, exit 1
+  stderr  text           only this on stderr, exit 1
+  reply   text           goes to the file named with `-o`, exit 0
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+log, args = Path(os.environ["FAKE_LOG"]), sys.argv[1:]
+entry = {"tool": "codex", "argv": args, "cwd": os.getcwd(), "files": sorted(os.listdir(".")),
+         "head": subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
+         "prompt": sys.stdin.read()}
+calls = sum(json.loads(line)["tool"] == "codex" for line in log.read_text().splitlines()) if log.exists() else 0
+steps = json.loads(Path(os.environ["FAKE_CODEX"]).read_text())
+step = steps[min(calls, len(steps) - 1)]
+for name, text in step.get("write", {}).items():
+    Path(name).write_text(text)
+with open(log, "a") as file:
+    file.write(json.dumps(entry) + "\n")
+
+if "until" in step:
+    end = time.monotonic() + 30
+    while not os.path.exists(step["until"]) and time.monotonic() < end:
+        time.sleep(0.02)
+time.sleep(step.get("sleep", 0))
+if "kill" in step:
+    os.kill(os.getpid(), step["kill"])
+if "error" in step:
+    for event in ({"type": "error", "message": step["error"]},
+                  {"type": "turn.failed", "error": {"message": step["error"]}}):
+        print(json.dumps(event))
+    sys.exit(1)
+if "stderr" in step:
+    sys.exit(step["stderr"])
+if "reply" in step:
+    Path(args[args.index("-o") + 1]).write_text(step["reply"])

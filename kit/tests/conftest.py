@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +18,7 @@ def state_dir(tmp_path_factory, monkeypatch):
     """No test reads or writes the real state folder of the machine."""
     folder = tmp_path_factory.mktemp("aok-state")
     monkeypatch.setenv("AOK_STATE_DIR", str(folder))
+    monkeypatch.delenv("AOK_CODEX_LIMIT_FILE", raising=False)
     return folder
 
 
@@ -86,3 +89,27 @@ def work(tmp_path, git, commit):
         git(root, "worktree", "remove", "--force", str(tree))
         return sha
     return call
+
+
+class Codex:
+    """What the fake `codex` and `uv` in `fakes/` do, and what they were called with."""
+
+    def __init__(self, folder):
+        self.script, self.log = folder / "codex.json", folder / "calls.jsonl"
+
+    def does(self, *steps):
+        """One entry for each call, see `fakes/codex`."""
+        self.script.write_text(json.dumps(steps))
+
+    def calls(self, tool="codex"):
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        return [call for call in map(json.loads, lines) if call["tool"] == tool]
+
+
+@pytest.fixture
+def codex(tmp_path_factory, monkeypatch):
+    fake = Codex(tmp_path_factory.mktemp("codex"))
+    monkeypatch.setenv("PATH", f"{Path(__file__).parent / 'fakes'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LOG", str(fake.log))
+    monkeypatch.setenv("FAKE_CODEX", str(fake.script))
+    return fake

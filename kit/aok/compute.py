@@ -194,7 +194,7 @@ def _wait_for_room(key: str, timeout_s: int, max_wait_s: int | None) -> Path | N
     """The entry in running/ when the command may start, None when there was no room in time."""
     pid, thread = os.getpid(), threading.current_thread()
     name = f"{pid}.json" if thread is threading.main_thread() else f"{pid}-{thread.native_id}.json"
-    waiting, running = _state_dir() / "waiting" / name, _state_dir() / "running" / name
+    waiting, running = state_dir() / "waiting" / name, state_dir() / "running" / name
     me = {"pid": pid, "start": _start_time(pid)}
     end = None if max_wait_s is None else time.monotonic() + max_wait_s
     number = None
@@ -225,7 +225,7 @@ def _running() -> list[Running]:
 def _living(folder: str) -> list[dict]:
     """The entries whose process exists. Removes the others."""
     found = []
-    for path in (_state_dir() / folder).glob("*.json"):
+    for path in (state_dir() / folder).glob("*.json"):
         try:
             entry = _read(path)
         except FileNotFoundError:
@@ -244,15 +244,15 @@ def _is_left_behind(entry: dict) -> bool:
 
 # --- files ---
 
-def _state_dir() -> Path:
+def state_dir() -> Path:
     return Path(os.environ.get("AOK_STATE_DIR") or Path.home() / ".local/state/agent-orchestration-kit")
 
 
 @contextmanager
 def _locked():
     for folder in ("running", "waiting"):
-        (_state_dir() / folder).mkdir(parents=True, exist_ok=True)
-    with open(_state_dir() / "lock", "w") as lock:
+        (state_dir() / folder).mkdir(parents=True, exist_ok=True)
+    with open(state_dir() / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             yield
@@ -279,7 +279,7 @@ def _write(path: Path, data: dict) -> None:
 
 def _peaks() -> dict:
     try:
-        return _read(_state_dir() / "peaks.json")
+        return _read(state_dir() / "peaks.json")
     except FileNotFoundError:
         return {}
 
@@ -288,7 +288,7 @@ def _learn(key: str, used_mb: int) -> None:
     with _locked():
         peaks = _peaks()
         if used_mb > peaks.get(key, 0):
-            _write(_state_dir() / "peaks.json", {**peaks, key: used_mb})
+            _write(state_dir() / "peaks.json", {**peaks, key: used_mb})
 
 
 # --- the machine ---

@@ -10,6 +10,7 @@
   aok.py next                    names the open tasks of the stage
   aok.py record-check <task> <sha> --verdict pass|fail --findings <text>
                                  keeps the result of a check
+  aok.py check <task> <sha>      lets Codex check the commit of a task: pass, fail, unavailable or wait
   aok.py close <task> <sha>      merges a checked commit when the tests of the project pass with it
   aok.py give-up <task> --reason <text>
                                  marks a task as not done
@@ -22,17 +23,19 @@ import json
 import shlex
 import signal
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # This file hides the package `aok` as long as its own folder comes first.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aok import compute, merge, state  # noqa: E402
+from aok import check, compute, merge, state  # noqa: E402
 from aok.state import tail  # noqa: E402
 
 # Together below the 600 seconds of a Bash call.
 MAX_WAIT_S = 60
 TIMEOUT_S = 480
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
 class UsageError(Exception):
@@ -80,6 +83,11 @@ def record_check(args: list[str]) -> dict:
     return {"task": task, "sha": sha, "verdict": options["--verdict"]}
 
 
+def check_task(args: list[str]) -> dict:
+    (task, sha), _ = split(args, 2, [], "check <task> <sha>")
+    return check.check(state.project_root(Path.cwd()), task, sha, datetime.now().astimezone())
+
+
 def close(args: list[str]) -> dict:
     (task, sha), _ = split(args, 2, [], "close <task> <sha>")
     return merge.close(state.project_root(Path.cwd()), task, sha)
@@ -100,7 +108,7 @@ def split(args: list[str], count: int, names: list[str], usage: str) -> tuple[li
 
 
 COMMANDS = {"run": run, "init-stage": init_stage, "next": next_tasks,
-            "record-check": record_check, "close": close, "give-up": give_up}
+            "record-check": record_check, "check": check_task, "close": close, "give-up": give_up}
 
 
 def main(args: list[str]) -> int:
@@ -114,8 +122,14 @@ def main(args: list[str]) -> int:
     return code
 
 
+def stop(received: int, _frame) -> None:
+    """A stopped helper ends its command too: SystemExit runs the clean-up. A second signal does not stop that."""
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    sys.exit(128 + received)
+
+
 if __name__ == "__main__":
-    # A stopped helper ends its command too: SystemExit runs the clean-up in compute.run.
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, lambda received, _frame: sys.exit(128 + received))
+    for number in STOP_SIGNALS:
+        signal.signal(number, stop)
     sys.exit(main(sys.argv[1:]))

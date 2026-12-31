@@ -151,15 +151,15 @@ def tail(stdout: str, stderr: str) -> str:
 def clean_checkout(root: Path, commit: str = "HEAD"):
     """A worktree of this commit for the time of the block."""
     folder = root / ".aok" / "checkout"
-    _remove_checkout(root, folder)  # a killed command leaves one
+    remove_checkout(root, folder)  # a killed command leaves one
     try:
         git(root, *NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(folder), commit)
         yield folder
     finally:
-        _remove_checkout(root, folder)
+        remove_checkout(root, folder)
 
 
-def _remove_checkout(root: Path, folder: Path) -> None:
+def remove_checkout(root: Path, folder: Path) -> None:
     """Never fails. When something stays, the next `git worktree add` names it."""
     # The folder first: git does not remove a worktree that is only half there, but it forgets one that is gone.
     shutil.rmtree(folder, ignore_errors=True)
@@ -181,10 +181,13 @@ def changed_files(root: Path) -> str:
     return "\n".join(lines[:NAMED_FILES] + more)
 
 
-def git(cwd: Path, *args: str, close_fds: bool = True) -> str:
+def git(cwd: Path, *args: str, close_fds: bool = True, timeout_s: float | None = None) -> str:
     """`close_fds=False`: git keeps the lock of `locked` until its end, also when this process is killed."""
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
-                          close_fds=close_fds)
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                              close_fds=close_fds, timeout=timeout_s)
+    except subprocess.TimeoutExpired as error:
+        raise StateError(f"git {' '.join(args)}: no result after {timeout_s:.0f} s") from error
     if done.returncode != 0:
         raise StateError(f"git {' '.join(args)}: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout.rstrip("\n")
